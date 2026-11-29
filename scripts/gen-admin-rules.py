@@ -95,7 +95,7 @@ def main():
             user[key] = env.get(key, "")
     env.update(user)
     for key in ("TRUSTED_IP", "TRAEFIK_DOMAIN", "EMAIL_HOST", "IDENTITY_DOMAIN",
-                "CERTRESOLVER", "TRAEFIK_BAAUTH", "CERBERUS_DOMAIN"):
+                "CERTRESOLVER", "TRAEFIK_BAAUTH", "ROUTE9_DOMAIN"):
         env[key] = expand(env.get(key, ""), env)
 
     trusted = [r.strip() for r in env["TRUSTED_IP"].split(",") if r.strip()]
@@ -104,9 +104,9 @@ def main():
     enable_mailsv = env.get("ENABLE_MAILSV", "").lower() == "true"
 
     # 9Router cerberus domain (ADR-011): derived from DOMAIN_NAME if not overridden
-    cerberus_domain = env.get("CERBERUS_DOMAIN", "")
-    if not cerberus_domain and env.get("DOMAIN_NAME"):
-        cerberus_domain = f"cerberus.{env['DOMAIN_NAME']}"
+    ROUTE9_DOMAIN = env.get("ROUTE9_DOMAIN", "")
+    if not ROUTE9_DOMAIN and env.get("DOMAIN_NAME"):
+        ROUTE9_DOMAIN = f"cerberus.{env['DOMAIN_NAME']}"
 
     # DOMAIN_NAME only reaches the output through the derived keys. A literal
     # override (TRAEFIK_DOMAIN=traefik.old.example) never moves with
@@ -147,7 +147,7 @@ def main():
 
     # 9Router API router (PathPrefix(/v1) higher priority than dashboard catch-all)
     routers["niner-api"] = {
-        "rule": f"Host(`{cerberus_domain}`) && PathPrefix(`/v1`)",
+        "rule": f"Host(`{ROUTE9_DOMAIN}`) && PathPrefix(`/v1`)",
         "entryPoints": entry,
         "service": "routeniner@docker",
         "priority": 200,  # higher than dashboard catch-all (100)
@@ -157,7 +157,7 @@ def main():
 
     # 9Router dashboard router (admin surface, IP-restricted)
     routers["niner-dashboard"] = {
-        "rule": f"Host(`{cerberus_domain}`)",
+        "rule": f"Host(`{ROUTE9_DOMAIN}`)",
         "entryPoints": entry,
         "service": "routeniner@docker",
         "priority": 100,  # lower than /v1 router
