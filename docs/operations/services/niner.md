@@ -94,7 +94,7 @@ Configure the three combo aliases via environment variables (placeholders only â
 {
   "env": {
     "ANTHROPIC_BASE_URL": "https://cerberus.<servicehub-domain>/v1",
-    "ANTHROPIC_AUTH_TOKEN": "<9router-client-api-key>",
+    "ANTHROPIC_API_KEY": "<9router-client-api-key>",
 
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "hermes",
     "ANTHROPIC_DEFAULT_SONNET_MODEL": "athena",
@@ -114,6 +114,7 @@ Configure the three combo aliases via environment variables (placeholders only â
 - Claude Code's Haiku alias maps to Hermes; Sonnet alias maps to Athena; Opus alias maps to Hyperion.
 - `opusplan` uses Hyperion for planning and Athena for execution where supported by the installed Claude Code version.
 - The intended configuration is `model: sonnet` plus the three `ANTHROPIC_DEFAULT_*_MODEL` alias variables. `ANTHROPIC_MODEL` is not part of the intended configuration; setting it to a combo name pins every request to that combo and defeats alias-based tier selection.
+- `ANTHROPIC_API_KEY` is sufficient on its own. Claude Code sends it as `Authorization: Bearer <key>`, which 9Router accepts alongside `x-api-key`. The legacy `ANTHROPIC_AUTH_TOKEN` is not required.
 - Client API keys must not be committed to Git.
 - Use separate 9Router client API keys for Claude Code, Codex, and OpenCode if supported by the deployed release.
 

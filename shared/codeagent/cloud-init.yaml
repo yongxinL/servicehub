@@ -1,0 +1,104 @@
+#cloud-config
+autoinstall_ignore: true
+
+timezone: Australia/Sydney
+
+package_update: true
+package_upgrade: false
+
+# Non-root sandbox user, mirroring the container's `agent` account.
+# Console/serial access only: no SSH key, no password login.
+users:
+  - default
+  - name: agent
+    gecos: Agent sandbox user
+    groups: [sudo]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true
+
+packages:
+  - build-essential
+  - ca-certificates
+  - curl
+  - git
+  - gnupg
+  - htop
+  - jq
+  - less
+  - libatomic1
+  - nano
+  - openssh-client
+  - procps
+  - python3
+  - python3-pip
+  - python3-venv
+  - ripgrep
+  - sudo
+  - tmux
+  - tree
+  - unzip
+  - wget
+  - zip
+
+runcmd:
+  # Download and execute the official NodeSource setup script for Node.js 24.x
+  - curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+  # Install Node.js (which includes npm bundles globally)
+  - apt-get install -y nodejs
+
+  # uv (replaces pipx): manages Python versions and tool installs.
+  # Unmanaged install to /usr/local/bin keeps it on the default PATH for all users.
+  - curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_UNMANAGED_INSTALL=/usr/local/bin sh
+
+  # Per-user npm prefix (same scheme as the Dockerfile): `npm install -g`
+  # writes to ~/.local, so users install without sudo. Login shells only.
+  - |
+    cat > /etc/profile.d/npm-global.sh <<'EOF'
+    export NPM_CONFIG_PREFIX="$HOME/.local"
+    export PATH="$HOME/.local/bin:$PATH"
+    EOF
+  - chmod 644 /etc/profile.d/npm-global.sh
+
+  # Install the latest Claude Code CLI system-wide into /usr/local
+  # (--prefix guards against any ambient npm prefix config in runcmd)
+  - npm install -g --prefix /usr/local --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest
+
+  # spec-kit (GitHub's spec-driven development toolkit), installed as a uv tool.
+  # Tool venvs live under /usr/local/share/uv so every user can execute them;
+  # the shims land in /usr/local/bin, which is on PATH for everyone.
+  - env UV_TOOL_DIR=/usr/local/share/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python uv tool install --from git+https://github.com/github/spec-kit.git@v1.3.1 specify-cli
+
+  # Git identity + plaintext credential store, applied system-wide so it holds
+  # for root, the default cloud user, and the agent user alike.
+  - git config --system user.name "yongxin.Li"
+  - git config --system user.email "yongxin.li@lifamy.com"
+  - git config --system credential.helper store
+
+  # Publish the compose `environment:` block for login shells,
+  # mirroring what entrypoint.sh does for the container.
+  # Placeholders: user fills ANTHROPIC_API_KEY and the real domain after deploy
+  # (create the key in the 9Router dashboard: Settings -> API Keys -> Create).
+  - |
+    cat > /etc/profile.d/claude-env.sh <<'EOF'
+    export NODE_ENV=development
+    export ANTHROPIC_BASE_URL=https://cerberus.REPLACE-WITH-DOMAIN/v1
+    export ANTHROPIC_API_KEY=
+    export API_TIMEOUT_MS=600000
+    export ANTHROPIC_MODEL=athena
+    export CLAUDE_CODE_SUBAGENT_MODEL=athena
+    export ANTHROPIC_DEFAULT_SONNET_MODEL=athena
+    export ANTHROPIC_DEFAULT_OPUS_MODEL=hyperion
+    export ANTHROPIC_DEFAULT_HAIKU_MODEL=hermes
+    export ANTHROPIC_SMALL_FAST_MODEL=hermes
+    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    EOF
+  - chmod 644 /etc/profile.d/claude-env.sh
+
+  # Verification (Outputs straight to /var/log/cloud-init-output.log)
+  - echo "=== Global Environment Setup Complete ==="
+  - node -v
+  - npm -v
+  - uv --version
+  - specify version
+  - /usr/local/bin/claude --version

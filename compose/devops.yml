@@ -111,3 +111,33 @@ services:
             - ${APPS_DATA}/devops/forgejo/runner:/var/lib/forgejo-runner
             # Host-mode job workspace.
             - ${APPS_DATA}/devops/forgejo/workspace:/workspace
+
+    codeagent:
+        build:
+            context: ../shared/codeagent/
+        container_name: codeagent
+        environment:
+            - TZ=${TIME_ZONE}
+            - NODE_ENV=development
+            # Connectivity & Authentication
+            - ANTHROPIC_BASE_URL=https://${ROUTE9_DOMAIN}/v1
+            - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+            - API_TIMEOUT_MS=600000
+            # Routing Model Targets
+            - ANTHROPIC_MODEL=athena
+            - CLAUDE_CODE_SUBAGENT_MODEL=athena
+            - ANTHROPIC_DEFAULT_SONNET_MODEL=athena
+            - ANTHROPIC_DEFAULT_OPUS_MODEL=hyperion
+            - ANTHROPIC_DEFAULT_HAIKU_MODEL=hermes
+            - ANTHROPIC_SMALL_FAST_MODEL=hermes
+            # Telemetry & Privacy Restrictions
+            - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+        image: codeagent:latest
+        ports:
+            - 32399:32399
+        restart: unless-stopped
+        volumes:
+            # Keys live outside the home so a fresh/recreated home still authenticates
+            - ~/.ssh/authorized_keys:/mnt/authorized_keys:ro
+            # Persistent home: ~/.claude, ~/.claude.json, git config, shell history
+            - ${APPS_DATA}/devops/development:/home/agent
