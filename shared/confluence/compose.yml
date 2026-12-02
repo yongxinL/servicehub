@@ -1,0 +1,84 @@
+# Optional Confluence homepage — NOT included by docker-compose.yml.
+#
+# INCLUDE-ONLY COMPOSE FRAGMENT (ADR-012). This file is not a standalone
+# project: it depends on the root `docker-compose.yml` for the `subnet`
+# network, the `infraauth`/`infrapgsql` infrastructure services, and the
+# runtime variables it interpolates. Include it from the root compose file
+# instead of `compose/webapp.yml` — never alongside it.
+#
+# To roll the homepage back to Confluence:
+#   1. Stop the default homepage:  docker compose stop webappwpress
+#   2. In `docker-compose.yml`, replace `- compose/webapp.yml` with
+#      `- shared/confluence/compose.yml`
+#   3. Start it:  docker compose up -d --build webappconf
+#
+# To roll forward to WordPress again, reverse steps 2 and 3.
+#
+# ROUTE EXCLUSIVITY: webappconf and webappwpress both claim
+# `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik. Only
+# one may be running at a time — concurrent use causes duplicate router rules
+# for the same host.
+#
+# Confluence data is preserved at ${APPS_DATA}/webapp/confluence. The
+# PostgreSQL database `${WORKSPACE_DBNAME}` and its contents are untouched by
+# this fragment.
+#
+# Docs: docs/operations/services/confluence.md
+services:
+    # webappconf — Confluence homepage / CMS (optional). Docs: docs/operations/services/confluence.md
+    webappconf:
+        build:
+            context: ../shared/confluence/
+            args:
+                - IMAGE_TAG=${WORKSPACE_TAG}
+                - WEBAPP_CONF_PLUGINS=${WEBAPP_CONF_PLUGINS}
+        depends_on:
+            infraauth:
+                condition: service_healthy
+        environment:
+            - ATL_PROXY_NAME=${WORKSPACE_DOMAIN}
+            - ATL_PROXY_PORT=443
+            - JVM_MAXIMUM_MEMORY=3072m
+            - JVM_MINIMUM_MEMORY=1024m
+            - ATL_TOMCAT_PORT=8090
+            - ATL_TOMCAT_SCHEME=https
+            - ATL_TOMCAT_MAXTHREADS=48
+            - ATL_TOMCAT_MINSPARETHREAD=6
+            - ATL_TOMCAT_MAXHTTPHEADERSIZE=8192
+            - ATL_DB_POOLMAXSIZE=125
+            - ATL_DB_TYPE=postgresql
+            - ATL_JDBC_URL=jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${WORKSPACE_DBNAME}
+            - ATL_JDBC_USER=${DB_ADMIN_USER}
+            - ATL_JDBC_PASSWORD=${DB_ADMIN_PASSWORD}
+            - JVM_SUPPORT_RECOMMENDED_ARGS=-Dmail.smtp.ssl.protocols=TLSv1.2 -Dupm.pac.disable=true --Datlassian.upm.signature.check.disabled=true
+        healthcheck:
+            test: [ "CMD", "curl", "-f", "http://localhost:8090/status"]
+            start_period: 60s
+            interval: 30s
+            retries: 5
+            timeout: 5s
+        image: webappconf:latest
+        labels:
+            # Enable Traefik for this container
+            - "traefik.enable=true"
+            # Use the 'websecure' (HTTPS) entry point
+            - "traefik.http.routers.webappconf.entrypoints=websecure"
+            # Match incoming requests on a specific hostname (plus the apex domain)
+            - "traefik.http.routers.webappconf.rule=Host(`${WORKSPACE_DOMAIN}`) || Host(`${DOMAIN_NAME}`)"
+            # Assign the router to a named Traefik service
+            - "traefik.http.routers.webappconf.service=webappconf"
+            # Define the internal container port for routing
+            - "traefik.http.services.webappconf.loadbalancer.server.port=8090"
+            # Enable TLS on this router
+            - "traefik.http.routers.webappconf.tls=true"
+            # Apply a compression middleware
+            - "traefik.http.routers.webappconf.middlewares=secure-chain@file,webappconf-compress"
+            # Define settings for the compression middleware
+            - "traefik.http.middlewares.webappconf-compress.compress=true"
+            # Use Let's Encrypt for certificate management or Self-signed certificate
+            - "traefik.http.routers.webappconf.tls.certresolver=${CERTRESOLVER}"
+        networks:
+            - subnet
+        restart: unless-stopped
+        volumes:
+            - ${APPS_DATA}/webapp/confluence:/var/atlassian/application-data/confluence
