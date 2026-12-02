@@ -1,19 +1,20 @@
 # Confluence — ServiceHub
 
-> Atlassian Confluence Data Center as the team wiki / CMS homepage (the default homepage).
+> **Optional rollback/alternative homepage** (ADR-012). Confluence is no longer the default ServiceHub homepage; WordPress (`webappwpress`) is. Confluence is preserved as an explicitly optional, stopped-by-default Compose fragment for rollback.
 
 ## Overview
 
-[Confluence](https://www.atlassian.com/software/confluence) runs as a custom Data Center image and serves `WORKSPACE_DOMAIN` plus the apex `${DOMAIN_NAME}`. It is defined by the `webappconf` service in [`compose/webapp.yml`](../../../compose/webapp.yml) and built from [`shared/confluence/Dockerfile`](../../../shared/confluence/Dockerfile) (`FROM atlassian/confluence:${IMAGE_TAG}`).
+[Confluence](https://www.atlassian.com/software/confluence) runs as a custom Data Center image and serves `WORKSPACE_DOMAIN` plus the apex `${DOMAIN_NAME}`. It is defined by the `webappconf` service in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml) (an include-only Compose fragment, not included by the default `docker-compose.yml`) and built from [`shared/confluence/Dockerfile`](../../../shared/confluence/Dockerfile) (`FROM atlassian/confluence:${IMAGE_TAG}`).
 
-Confluence is the default homepage and is backed by [PostgreSQL](postgresql.md).
+Confluence is backed by [PostgreSQL](postgresql.md). It is **not** part of the default `docker compose up` stack. To enable it as the homepage, see "Switching to Confluence" below.
 
 ## Service details
 
 | Detail | Value |
 |---|---|
 | Service name | `webappconf` |
-| Compose file | `compose/webapp.yml` |
+| Compose file | `shared/confluence/compose.yml` (optional include-only fragment; ADR-012) |
+| Default state | **Stopped / not deployed** |
 | URL | `https://${WORKSPACE_DOMAIN}` and `https://${DOMAIN_NAME}` (apex) |
 | Internal port | 8090 (Tomcat; TLS terminated by Traefik) |
 | Database | PostgreSQL (`${WORKSPACE_DBNAME}`) |
@@ -22,6 +23,25 @@ Confluence is the default homepage and is backed by [PostgreSQL](postgresql.md).
 | JVM memory | `JVM_MINIMUM_MEMORY=1024m` / `JVM_MAXIMUM_MEMORY=3072m` |
 | Middleware | `webappconf-compress` (Traefik gzip compression) |
 | Image extras | Java agent (`com.custom.confluence.mcp.connector`) plus SAML SSO, Draw.io, Table Filter, Questions and Aura (formatting) plugins |
+
+## Switching to Confluence (homepage rollback)
+
+Confluence and WordPress both claim `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik — **only one may run at a time**.
+
+1. Stop the WordPress default homepage:
+
+    ```bash
+    docker compose stop webappwpress
+    ```
+
+2. In [`docker-compose.yml`](../../../docker-compose.yml), replace the include `- compose/webapp.yml` with `- shared/confluence/compose.yml`.
+3. Start Confluence:
+
+    ```bash
+    docker compose up -d --build webappconf
+    ```
+
+To switch back to WordPress, reverse steps 2 and 3 (`compose/webapp.yml` is the default; see [WordPress](wordpress.md)). Confluence data (`${APPS_DATA}/webapp/confluence` and the PostgreSQL `${WORKSPACE_DBNAME}` database) is preserved across both directions.
 
 ## Configuration
 
@@ -117,6 +137,7 @@ Kernel-level drop logs come from the `LOG` rules: `sudo dmesg -w | grep -E 'egre
 
 ## See also
 
+- [WordPress](wordpress.md) — the default homepage (ADR-012)
 - [PostgreSQL](postgresql.md) — database backend
 - [Traefik](traefik.md) — edge routing and TLS
 - [Root README — Homepage](../../../README.md#homepage)

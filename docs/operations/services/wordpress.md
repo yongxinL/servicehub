@@ -1,43 +1,50 @@
 # WordPress — ServiceHub
 
-> Optional WordPress homepage / CMS (PHP-FPM + Nginx). Not enabled by default.
+> **Default ServiceHub homepage / CMS** (PHP-FPM + Nginx) and the intended Keystone OIDC provider (ADR-012).
 
 ## Overview
 
-[WordPress](https://wordpress.org/) runs on a custom `wordpress:fpm-alpine` image with Nginx and PHP-FPM managed by supervisord. It can replace Confluence as the homepage, serving `WORKSPACE_DOMAIN` plus the apex `${DOMAIN_NAME}`.
+[WordPress](https://wordpress.org/) runs on a custom `wordpress:fpm-alpine` image with Nginx and PHP-FPM managed by supervisord. It serves `WORKSPACE_DOMAIN` plus the apex `${DOMAIN_NAME}`.
 
-The service is kept ready to run in [`compose.yml`](../../../shared/wordpress/compose.yml) but is **not** included by the root `docker-compose.yml`. It is backed by [MariaDB](mariadb.md). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
+WordPress is the default web application, defined by the `webappwpress` service in [`compose/webapp.yml`](../../../compose/webapp.yml) and built from [`shared/wordpress/Dockerfile`](../../../shared/wordpress/Dockerfile) (`FROM wordpress:fpm-alpine`). It is backed by [MariaDB](mariadb.md). The [Keystone OIDC](https://github.com/wenisch-tech/wordpress-keystone-oidc) plugin is installed in the running WordPress instance and is the target identity provider for Forgejo and oCIS.
+
+[Confluence](confluence.md) is preserved as an optional, stopped-by-default rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
+
+> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. Keystone OIDC discovery is currently blocked by the nginx dot-file rule, Forgejo and oCIS are not yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired.
 
 ## Service details
 
 | Detail | Value |
 |---|---|
 | Service name | `webappwpress` |
-| Compose file | `shared/wordpress/compose.yml` (not included by default) |
+| Compose file | `compose/webapp.yml` (default homepage) |
+| Default state | **Running** |
 | URL | `https://${WORKSPACE_DOMAIN}` and `https://${DOMAIN_NAME}` (apex) |
 | Internal port | 80 (Nginx; TLS terminated by Traefik) |
 | Database | MariaDB (`${WORKSPACE_DBNAME}`) |
 | Data persistence | `${APPS_DATA}/webapp/wordpress` (mounted at `/var/www/html`) |
 | Process manager | supervisord (PHP-FPM + Nginx) |
 | PHP extensions | intl, zip, gd, opcache, imagick, exif, fileinfo |
+| Health check | `php /usr/local/bin/healthcheck.php` (PHP execution + MariaDB query + WP core files) |
 
-## Switching from Confluence
+## Confluence rollback (optional homepage swap)
 
-1. Stop the running Confluence homepage:
+Confluence and WordPress both claim `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik — **only one may run at a time**. Confluence is an optional rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml) (ADR-012).
 
-    ```bash
-    docker compose stop webappconf
-    ```
-
-2. In [`docker-compose.yml`](../../../docker-compose.yml), replace `- compose/webapp.yml` with `- shared/wordpress/compose.yml`.
-3. In `.env`, ensure `MARIADB_DATABASES` contains `${WORKSPACE_DBNAME}` (the default) and set `WORKSPACE_DOMAIN` / `WORKSPACE_DBNAME` as desired.
-4. Start it:
+1. Stop the WordPress default homepage:
 
     ```bash
-    docker compose up -d --build
+    docker compose stop webappwpress
     ```
 
-Reverse the change to go back to Confluence; the two must never run together.
+2. In [`docker-compose.yml`](../../../docker-compose.yml), replace `- compose/webapp.yml` with `- shared/confluence/compose.yml`.
+3. Start Confluence:
+
+    ```bash
+    docker compose up -d --build webappconf
+    ```
+
+To switch back to WordPress, reverse steps 2 and 3 (`compose/webapp.yml` is the default). Confluence data (`${APPS_DATA}/webapp/confluence` and PostgreSQL `${WORKSPACE_DBNAME}`) is preserved across both directions.
 
 ## Configuration
 
@@ -59,6 +66,15 @@ Container settings applied by the compose file:
 | `WORDPRESS_DB_HOST` | `${MARIADB_HOST}` | Database host (`inframariadb`) |
 | `WORDPRESS_DB_NAME` | `${WORKSPACE_DBNAME}` | Database name |
 | `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | `${DB_ADMIN_USER}` / `${DB_ADMIN_PASSWORD}` | Database credentials |
+| `WORDPRESS_CONFIG_EXTRA` | `define('DISALLOW_FILE_EDIT', true);` | Disables the built-in plugin/theme file editor (ADR-012 hardening) |
+
+`WORDPRESS_DB_*` are the only WordPress database variables; they map to `MARIADB_HOST`, `WORKSPACE_DBNAME` and the shared `DB_ADMIN_*` credentials in [`compose/webapp.yml`](../../../compose/webapp.yml). There is no separate WordPress credential set — do not add one without also updating `shared/mariadb/create-multiple-databases.sh`.
+
+`DISALLOW_FILE_EDIT` is applied through the image's own `WORDPRESS_CONFIG_EXTRA` templating hook in the generated `wp-config.php`; the file is never hand-edited.
+
+## Outbound egress policy
+
+WordPress has the `internet` policy in [`scripts/egress-policies.conf`](../../../scripts/egress-policies.conf) — full internet minus the global blocked-range set. This covers core/plugin/theme updates, vulnerability feeds, Keystone plugin operations, email APIs and package/signature retrieval. A restricted destination allowlist may be evaluated later, once real destinations are measured. See [Container egress controls](../EGRESS-CONTROLS.md).
 
 ## Data & persistence
 
@@ -95,16 +111,18 @@ docker compose logs -f webappwpress
 
 | Path | Purpose |
 |---|---|
-| [`compose.yml`](../../../shared/wordpress/compose.yml) | Service definition (swap this in for `compose/webapp.yml` to enable) |
-| [`Dockerfile`](../../../shared/wordpress/Dockerfile) | Image build (`FROM wordpress:fpm-alpine`) + Nginx/supervisord/PHP setup |
-| [`etc/nginx/nginx.conf`](../../../shared/wordpress/etc/nginx/nginx.conf) | Nginx base configuration |
-| [`etc/nginx/http.d/00-common.inc`](../../../shared/wordpress/etc/nginx/http.d/00-common.inc) | Shared locations (caching, hidden-file denial) |
-| [`etc/nginx/http.d/10-wordpress.inc`](../../../shared/wordpress/etc/nginx/http.d/10-wordpress.inc) | WordPress rewrite and PHP-FPM proxying |
-| [`etc/supervisord.conf`](../../../shared/wordpress/etc/supervisord.conf) | Runs PHP-FPM and Nginx in one container |
+| [`compose/webapp.yml`](../../../compose/webapp.yml) | Default homepage service definition (`webappwpress`) |
+| [`shared/wordpress/compose.yml`](../../../shared/wordpress/compose.yml) | Standalone optional fragment (not used by default) |
+| [`shared/wordpress/Dockerfile`](../../../shared/wordpress/Dockerfile) | Image build (`FROM wordpress:fpm-alpine`) + Nginx/supervisord/PHP + healthcheck.php |
+| [`shared/wordpress/etc/nginx/nginx.conf`](../../../shared/wordpress/etc/nginx/nginx.conf) | Nginx base configuration |
+| [`shared/wordpress/etc/nginx/http.d/00-common.inc`](../../../shared/wordpress/etc/nginx/http.d/00-common.inc) | Shared locations (caching, hidden-file denial) |
+| [`shared/wordpress/etc/nginx/http.d/10-wordpress.inc`](../../../shared/wordpress/etc/nginx/http.d/10-wordpress.inc) | WordPress rewrite and PHP-FPM proxying |
+| [`shared/wordpress/etc/supervisord.conf`](../../../shared/wordpress/etc/supervisord.conf) | Runs PHP-FPM and Nginx in one container |
+| [`shared/wordpress/etc/healthcheck.php`](../../../shared/wordpress/etc/healthcheck.php) | Container-local readiness check (PHP + MariaDB + WP core) |
 
 ## See also
 
-- [Confluence](confluence.md) — the default homepage (never run both)
+- [Confluence](confluence.md) — optional rollback homepage (stopped by default)
 - [MariaDB](mariadb.md) — database backend
 - [Traefik](traefik.md) — edge routing and TLS
 - [Root README — Homepage](../../../README.md#homepage)
