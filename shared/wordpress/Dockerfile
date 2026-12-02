@@ -65,6 +65,9 @@ COPY etc/nginx/http.d/00-common.inc /etc/nginx/http.d/00-common.inc
 COPY etc/nginx/http.d/10-wordpress.inc /etc/nginx/http.d/10-wordpress.inc
 COPY etc/supervisord.conf /etc/supervisord.conf
 
+# 7. Container-local health check script (nginx, PHP-FPM, MariaDB, WP core)
+COPY etc/healthcheck.php /usr/local/bin/healthcheck.php
+
 # Expose HTTP port (Nginx)
 EXPOSE 80
 
