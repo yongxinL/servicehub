@@ -5,13 +5,15 @@ document_type: ADR
 document_id: ADR-012
 title: Adopt WordPress and Keystone OIDC with MariaDB as the Sole Relational Database Engine
 version: "1.1"
-status: Proposed
+status: Accepted
 decision_basis: Current Confluence homepage, Authentik IdP on PostgreSQL, Forgejo on PostgreSQL, stopped Forgejo/oCIS, running WordPress with Keystone OIDC on MariaDB
 lifecycle_stage: Design
 owner: George Li
 maintainer: George Li
 created: 2026-12-03
 updated: 2026-12-03
+approved_by: George Li (Project Owner, 2026-12-03)
+approval_mode: Owner decision recorded before implementation (commit 1bf643d reviewed; ACCEPT ADR-012)
 tags:
   - servicehub
   - architecture
