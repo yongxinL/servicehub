@@ -10,7 +10,7 @@ WordPress is the default web application, defined by the `webappwpress` service 
 
 [Confluence](confluence.md) is preserved as an optional, stopped-by-default rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
 
-> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. Keystone OIDC discovery is currently blocked by the nginx dot-file rule, Forgejo and oCIS are not yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired.
+> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. Automated provider readiness is complete (discovery, JWKS, RS256, PKCE validated — see [`scripts/keystone-check.sh`](../../../scripts/keystone-check.sh) and the [owner validation runbook](../runbooks/ADR-012-OWNER-VALIDATION.md)); Forgejo and oCIS are not yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired.
 
 ## Service details
 

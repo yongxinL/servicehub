@@ -622,3 +622,11 @@ ADR-012 moves from **Proposed** to **Accepted** only when the owner approves:
 ## Validation
 
 This ADR has been reviewed against the Phase 1 discovery evidence and current repository state. It contains no client secrets, passwords, keys, runtime tokens, protected values, or fabricated compatibility claims. Runtime observations are dated and separated from target decisions.
+
+## Owner Validation Runbook
+
+The single authoritative owner validation checklist for this migration is:
+
+> [`RUNBOOK-ADR-012-OWNER-VALIDATION`](../../operations/runbooks/ADR-012-OWNER-VALIDATION.md)
+
+It records automated Phase 4 evidence, defines interactive owner tests, records the `email_verified` decision gate, and records the final owner acceptance decision. Forgejo and oCIS migration must not begin until the owner records acceptance in that runbook.
