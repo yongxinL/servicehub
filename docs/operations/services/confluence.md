@@ -14,7 +14,7 @@ Confluence is backed by [PostgreSQL](postgresql.md). It is **not** part of the d
 |---|---|
 | Service name | `webappconf` |
 | Compose file | `shared/confluence/compose.yml` (optional include-only fragment; ADR-012) |
-| Default state | **Stopped / not deployed** (enabled via `HOMEPAGE_INCLUDE=shared/confluence/compose.yml`) |
+| Default state | **Stopped / not deployed** |
 | URL | `https://${WORKSPACE_DOMAIN}` and `https://${DOMAIN_NAME}` (apex) |
 | Internal port | 8090 (Tomcat; TLS terminated by Traefik) |
 | Database | PostgreSQL (`${WORKSPACE_DBNAME}`) |
