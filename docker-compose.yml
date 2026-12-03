@@ -6,10 +6,21 @@
 #   compose/route.yml   route*   Edge routing + TLS termination (Traefik)
 #   compose/infra.yml   infra*   Databases (MariaDB + PostgreSQL) + Authentik identity
 #   compose/devops.yml  devops*  Source control + CI (Forgejo + Actions runner)
-#   compose/webapp.yml  webapp*  Homepage / CMS + cloud drive (Confluence + oCIS)
+#   compose/webapp.yml  webapp*  Homepage / CMS + cloud drive (WordPress + oCIS)
 # Per ADR-009 the AI platform (compose/aiserv.yml) and mail platform
 # (compose/mailsv.yml) remain outside this OCI deployment. Per ADR-010, the
 # self-hosted observability stack (compose/obsvce.yml) is included in OCI scope.
+#
+# HOMEPAGE SELECTION (ADR-012): the webapp include path is interpolated from
+# HOMEPAGE_INCLUDE so the default homepage (WordPress) and the optional
+# Confluence rollback are two tracked configurations — no tracked file is ever
+# edited on a host:
+#   default (WordPress):      HOMEPAGE_INCLUDE=compose/webapp.yml   (unset is equivalent)
+#   Confluence rollback:      HOMEPAGE_INCLUDE=shared/confluence/compose.yml
+# The two fragments both claim ${WORKSPACE_DOMAIN} and the apex domain; never
+# run both at once. Set the variable in the runtime .env (Git-ignored) to roll
+# back, run `docker compose up -d`, and remove it (or restore the default
+# value) to roll forward.
 #
 # Deploy with: docker compose up -d --build
 #
@@ -33,8 +44,8 @@ include:
     # --> DevOps: source control + CI runners (devops)
     - compose/devops.yml
 
-    # --> web applications (webapp)
-    - compose/webapp.yml
+    # --> web applications (webapp): homepage selected by HOMEPAGE_INCLUDE
+    - ${HOMEPAGE_INCLUDE:-compose/webapp.yml}
 
     # --> observability: metrics, logs, collection, and dashboards (obsvce)
     - compose/obsvce.yml
