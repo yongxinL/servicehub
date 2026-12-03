@@ -14,7 +14,7 @@ Confluence is backed by [PostgreSQL](postgresql.md). It is **not** part of the d
 |---|---|
 | Service name | `webappconf` |
 | Compose file | `shared/confluence/compose.yml` (optional include-only fragment; ADR-012) |
-| Default state | **Stopped / not deployed** |
+| Default state | **Stopped / not deployed** (enabled via `HOMEPAGE_INCLUDE=shared/confluence/compose.yml`) |
 | URL | `https://${WORKSPACE_DOMAIN}` and `https://${DOMAIN_NAME}` (apex) |
 | Internal port | 8090 (Tomcat; TLS terminated by Traefik) |
 | Database | PostgreSQL (`${WORKSPACE_DBNAME}`) |
@@ -28,20 +28,22 @@ Confluence is backed by [PostgreSQL](postgresql.md). It is **not** part of the d
 
 Confluence and WordPress both claim `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik — **only one may run at a time**.
 
-1. Stop the WordPress default homepage:
+The homepage is selected by the `HOMEPAGE_INCLUDE` variable (interpolated in [`docker-compose.yml`](../../../docker-compose.yml)); no tracked file is ever edited on a host.
 
-    ```bash
-    docker compose stop webappwpress
-    ```
+**Rollback to Confluence** (add the variable to the runtime `.env` or pass it inline):
 
-2. In [`docker-compose.yml`](../../../docker-compose.yml), replace the include `- compose/webapp.yml` with `- shared/confluence/compose.yml`.
-3. Start Confluence:
+```bash
+HOMEPAGE_INCLUDE=shared/confluence/compose.yml docker compose up -d --build webappconf
+```
 
-    ```bash
-    docker compose up -d --build webappconf
-    ```
+**Roll forward to WordPress** (remove the variable from `.env`, or unset it):
 
-To switch back to WordPress, reverse steps 2 and 3 (`compose/webapp.yml` is the default; see [WordPress](wordpress.md)). Confluence data (`${APPS_DATA}/webapp/confluence` and the PostgreSQL `${WORKSPACE_DBNAME}` database) is preserved across both directions.
+```bash
+sed -i '' '/^HOMEPAGE_INCLUDE=/d' .env   # macOS; use sed -i on Linux
+docker compose up -d --build webappwpress
+```
+
+Confluence data (`${APPS_DATA}/webapp/confluence` and PostgreSQL `${WORKSPACE_DBNAME}`) is preserved across both directions. Never run `docker compose down -v`.
 
 ## Configuration
 

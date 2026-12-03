@@ -31,20 +31,62 @@ WordPress is the default web application, defined by the `webappwpress` service 
 
 Confluence and WordPress both claim `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik — **only one may run at a time**. Confluence is an optional rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml) (ADR-012).
 
-1. Stop the WordPress default homepage:
+The homepage is selected by the `HOMEPAGE_INCLUDE` variable (interpolated in [`docker-compose.yml`](../../../docker-compose.yml)); no tracked file is ever edited on a host.
 
-    ```bash
-    docker compose stop webappwpress
-    ```
+**Rollback to Confluence** (add the variable to the runtime `.env` or pass it inline):
 
-2. In [`docker-compose.yml`](../../../docker-compose.yml), replace `- compose/webapp.yml` with `- shared/confluence/compose.yml`.
-3. Start Confluence:
+```bash
+HOMEPAGE_INCLUDE=shared/confluence/compose.yml docker compose up -d --build webappconf
+```
 
-    ```bash
-    docker compose up -d --build webappconf
-    ```
+**Roll forward to WordPress** (remove the variable from `.env`, or unset it):
 
-To switch back to WordPress, reverse steps 2 and 3 (`compose/webapp.yml` is the default). Confluence data (`${APPS_DATA}/webapp/confluence` and PostgreSQL `${WORKSPACE_DBNAME}`) is preserved across both directions.
+```bash
+sed -i '' '/^HOMEPAGE_INCLUDE=/d' .env   # macOS; use sed -i on Linux
+docker compose up -d --build webappwpress
+```
+
+Confluence data (`${APPS_DATA}/webapp/confluence` and PostgreSQL `${WORKSPACE_DBNAME}`) is preserved across both directions. Never run `docker compose down -v`.
+
+## Database credentials (dedicated least-privilege account)
+
+WordPress does **not** use the MariaDB administrative credentials. The credential boundary is:
+
+| Credential | Variables | Used by |
+|---|---|---|
+| MariaDB administration/provisioning | `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | The one-shot `webappwpressdbinit` provisioner and approved administration/backup tooling only |
+| WordPress application runtime | `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | `webappwpress` (dedicated, least-privilege) |
+
+The `webappwpress` container receives **only** the dedicated account; `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` are never passed to it. Password values live in the Git-ignored runtime `.env` only.
+
+### One-shot database provisioner
+
+`webappwpressdbinit` (in [`compose/webapp.yml`](../../../compose/webapp.yml), profile `provisioning`) is a short-lived service that creates/updates, idempotently:
+
+- the WordPress database `${WORKSPACE_DBNAME}` (`utf8mb4`);
+- the dedicated user `${WORDPRESS_DB_USER}` (password set from `WORDPRESS_DB_PASSWORD`);
+- database-scoped grants only: `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES` on `${WORKSPACE_DBNAME}.*`.
+
+It never grants global privileges (`ALL ON *.*`, `CREATE USER`, `GRANT OPTION`, `SUPER`, `FILE`, `PROCESS`, `RELOAD`, `SHUTDOWN` are never granted to the WordPress account). Credentials are passed to the MariaDB client through temporary `0600` defaults files removed by a trap — never on the command line, in logs, or in image layers.
+
+Run it **before the first WordPress start** and **after any credential rotation**:
+
+```bash
+docker compose --profile provisioning run --rm webappwpressdbinit
+```
+
+The service exits after provisioning and is removed by `--rm`; it is never part of `docker compose up -d`.
+
+### Credential rotation
+
+1. Schedule a brief maintenance window (or accept a short mismatch window during low traffic).
+2. Set the new password in the protected runtime `.env` as `WORDPRESS_DB_PASSWORD`.
+3. Run the provisioner: `docker compose --profile provisioning run --rm webappwpressdbinit` (updates the MariaDB account password idempotently).
+4. Recreate only WordPress: `docker compose up -d --no-deps webappwpress`.
+5. Validate health (`docker compose ps webappwpress`) and application access.
+6. Roll back by restoring the previous protected value in `.env` and repeating steps 3–4.
+
+Old passwords are never kept in Git or logs.
 
 ## Configuration
 
@@ -53,9 +95,11 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 | Variable | Description |
 |---|---|
 | `WORKSPACE_DOMAIN` | Homepage hostname (default `www.${DOMAIN_NAME}`) |
-| `WORKSPACE_DBNAME` | MariaDB database name (must be in `MARIADB_DATABASES`) |
-| `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | Shared MariaDB credentials |
+| `WORKSPACE_DBNAME` | MariaDB database name |
+| `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | Dedicated WordPress database account (provisioned by `webappwpressdbinit`) |
+| `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | MariaDB administration (provisioner/backup only — never passed to `webappwpress`) |
 | `MARIADB_HOST` / `MARIADB_PORT` | MariaDB connection target (`inframariadb:3306`) |
+| `HOMEPAGE_INCLUDE` | Optional homepage override (`shared/confluence/compose.yml` for Confluence rollback; unset = default WordPress) |
 | `APPS_DATA` | Host path for the data bind mount |
 | `TIME_ZONE` | Container timezone |
 
@@ -65,10 +109,8 @@ Container settings applied by the compose file:
 |---|---|---|
 | `WORDPRESS_DB_HOST` | `${MARIADB_HOST}` | Database host (`inframariadb`) |
 | `WORDPRESS_DB_NAME` | `${WORKSPACE_DBNAME}` | Database name |
-| `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | `${DB_ADMIN_USER}` / `${DB_ADMIN_PASSWORD}` | Database credentials |
+| `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | `${WORDPRESS_DB_USER}` / `${WORDPRESS_DB_PASSWORD}` | Dedicated least-privilege credentials |
 | `WORDPRESS_CONFIG_EXTRA` | `define('DISALLOW_FILE_EDIT', true);` | Disables the built-in plugin/theme file editor (ADR-012 hardening) |
-
-`WORDPRESS_DB_*` are the only WordPress database variables; they map to `MARIADB_HOST`, `WORKSPACE_DBNAME` and the shared `DB_ADMIN_*` credentials in [`compose/webapp.yml`](../../../compose/webapp.yml). There is no separate WordPress credential set — do not add one without also updating `shared/mariadb/create-multiple-databases.sh`.
 
 `DISALLOW_FILE_EDIT` is applied through the image's own `WORDPRESS_CONFIG_EXTRA` templating hook in the generated `wp-config.php`; the file is never hand-edited.
 
@@ -86,13 +128,29 @@ The image aligns `www-data` with UID/GID `1000` (`WWW_DATA_UID` / `WWW_DATA_GID`
 
 ## Setup (first boot)
 
-1. Start WordPress (after switching the include, with Traefik and MariaDB healthy):
+1. Provision the WordPress database and dedicated account (with MariaDB healthy):
+
+    ```bash
+    docker compose --profile provisioning run --rm webappwpressdbinit
+    ```
+
+2. Start WordPress (with Traefik and MariaDB healthy):
 
     ```bash
     docker compose up -d webappwpress
     ```
 
-2. Open `https://${WORKSPACE_DOMAIN}/wp-admin/install.php` and complete the WordPress installer.
+3. Open `https://${WORKSPACE_DOMAIN}/wp-admin/install.php` and complete the WordPress installer.
+
+## Health check
+
+`webappwpress` runs a container-local health check (`php /usr/local/bin/healthcheck.php`) that verifies:
+
+- PHP execution;
+- MariaDB connectivity and authentication using the **dedicated** WordPress credentials;
+- the correct WordPress database — a stable core table (`${table_prefix}users`) must exist and be readable, so a missing or corrupt WordPress schema is detected.
+
+It prints only `healthy` / `unhealthy` — no credentials, configuration, plugin inventory, or stack traces. The check is read-only: it opens no session, triggers no authentication side effect, and runs no plugin cron. During first boot it reports unhealthy until the installer has created the schema; the 60 s start period covers that window.
 
 ## Operations
 
