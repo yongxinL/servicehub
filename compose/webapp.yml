@@ -1,4 +1,33 @@
 services:
+    # webappwpressdbinit — one-shot WordPress MariaDB provisioner. Docs: ADR-012 Phase 3.
+    # Runs with: docker compose --profile provisioning run --rm webappwpressdbinit
+    # NOT part of the default stack. Creates/updates the WordPress database and
+    # dedicated least-privilege user, then exits.
+    webappwpressdbinit:
+        image: mariadb:11.8
+        command: /usr/local/bin/provision-wordpress.sh
+        depends_on:
+            inframariadb:
+                condition: service_healthy
+        environment:
+            - MARIADB_HOST=${MARIADB_HOST}
+            - MARIADB_PORT=${MARIADB_PORT}
+            # The provisioner uses the MariaDB root account (MARIADB_ROOT_PASSWORD
+            # equals DB_ADMIN_PASSWORD) to create databases and users with full
+            # administrative authority. The dedicated WordPress credentials are
+            # passed separately and never exposed to the long-running webappwpress.
+            - DB_ADMIN_USER=root
+            - DB_ADMIN_PASSWORD=${DB_ADMIN_PASSWORD}
+            - WORKSPACE_DBNAME=${WORKSPACE_DBNAME}
+            - WORDPRESS_DB_USER=${WORDPRESS_DB_USER}
+            - WORDPRESS_DB_PASSWORD=${WORDPRESS_DB_PASSWORD}
+        networks:
+            - subnet
+        profiles:
+            - provisioning
+        volumes:
+            - ../shared/mariadb/provision-wordpress.sh:/usr/local/bin/provision-wordpress.sh:ro
+
     # webappwpress — WordPress homepage / CMS. Docs: docs/operations/services/wordpress.md
     webappwpress:
         build:
@@ -11,8 +40,8 @@ services:
         environment:
             - WORDPRESS_DB_HOST=${MARIADB_HOST}
             - WORDPRESS_DB_NAME=${WORKSPACE_DBNAME}
-            - WORDPRESS_DB_USER=${DB_ADMIN_USER}
-            - WORDPRESS_DB_PASSWORD=${DB_ADMIN_PASSWORD}
+            - WORDPRESS_DB_USER=${WORDPRESS_DB_USER}
+            - WORDPRESS_DB_PASSWORD=${WORDPRESS_DB_PASSWORD}
             # Disable the built-in plugin/theme file editor (ADR-012 hardening).
             # Image-managed updates via Compose remain available.
             - WORDPRESS_CONFIG_EXTRA=define('DISALLOW_FILE_EDIT', true);
