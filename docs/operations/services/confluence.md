@@ -28,20 +28,22 @@ Confluence is backed by [PostgreSQL](postgresql.md). It is **not** part of the d
 
 Confluence and WordPress both claim `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik — **only one may run at a time**.
 
-The homepage is selected by the `HOMEPAGE_INCLUDE` variable (interpolated in [`docker-compose.yml`](../../../docker-compose.yml)); no tracked file is ever edited on a host.
+**Rollback to Confluence:**
 
-**Rollback to Confluence** (add the variable to the runtime `.env` or pass it inline):
+1. Stop the WordPress default homepage:
 
-```bash
-HOMEPAGE_INCLUDE=shared/confluence/compose.yml docker compose up -d --build webappconf
-```
+    ```bash
+    docker compose stop webappwpress
+    ```
 
-**Roll forward to WordPress** (remove the variable from `.env`, or unset it):
+2. In [`docker-compose.yml`](../../../docker-compose.yml), replace `- compose/webapp.yml` with `- shared/confluence/compose.yml` (tracked file, edited via a reviewed change — not ad hoc on the host).
+3. Start Confluence:
 
-```bash
-sed -i '' '/^HOMEPAGE_INCLUDE=/d' .env   # macOS; use sed -i on Linux
-docker compose up -d --build webappwpress
-```
+    ```bash
+    docker compose up -d --build webappconf
+    ```
+
+**Roll forward to WordPress:** reverse steps 2 and 3 (`compose/webapp.yml` is the default).
 
 Confluence data (`${APPS_DATA}/webapp/confluence` and PostgreSQL `${WORKSPACE_DBNAME}`) is preserved across both directions. Never run `docker compose down -v`.
 

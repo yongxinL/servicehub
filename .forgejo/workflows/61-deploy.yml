@@ -406,10 +406,9 @@ jobs:
               \$COMPOSE up -d --build --no-deps webappwpress webappocis
               ;;
             webappconf)
-              # Optional Confluence rollback: set HOMEPAGE_INCLUDE to select the
-              # Confluence fragment instead of the default WordPress compose file.
+              # Optional Confluence rollback: swap the include in docker-compose.yml
+              # on the target before running (operator edits the tracked file).
               # Does not run webappwpress; route exclusivity is the operator's responsibility.
-              HOMEPAGE_INCLUDE=shared/confluence/compose.yml
               \$COMPOSE build webappocisinit
               \$COMPOSE run --rm --no-deps webappocisinit
               \$COMPOSE up -d --build --no-deps webappconf webappocis

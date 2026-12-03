@@ -3,21 +3,16 @@
 # INCLUDE-ONLY COMPOSE FRAGMENT (ADR-012). This file is not a standalone
 # project: it depends on the root `docker-compose.yml` for the `subnet`
 # network, the `infraauth`/`infrapgsql` infrastructure services, and the
-# runtime variables it interpolates. It is selected by setting
-# `HOMEPAGE_INCLUDE=shared/confluence/compose.yml` in the runtime `.env`
-# (Git-ignored) or by passing the variable to `docker compose`:
+# runtime variables it interpolates. Include it instead of `compose/webapp.yml`
+# (never alongside it).
 #
-#   # Confluence rollback (interactive):
-#   HOMEPAGE_INCLUDE=shared/confluence/compose.yml docker compose up -d --build webappconf
+# To roll the homepage back to Confluence:
+#   1. Stop the default homepage:  docker compose stop webappwpress
+#   2. In `docker-compose.yml`, replace `- compose/webapp.yml` with
+#      `- shared/confluence/compose.yml`
+#   3. Start it:  docker compose up -d --build webappconf
 #
-#   # Or persist the rollback in .env:
-#   echo 'HOMEPAGE_INCLUDE=shared/confluence/compose.yml' >> .env
-#   docker compose up -d --build webappconf
-#
-# To roll forward to WordPress again:
-#   # Remove the variable from .env (or restore default):
-#   sed -i '/^HOMEPAGE_INCLUDE=/d' .env
-#   docker compose up -d --build webappwpress
+# To roll forward to WordPress again, reverse steps 2 and 3.
 #
 # ROUTE EXCLUSIVITY: webappconf and webappwpress both claim
 # `${WORKSPACE_DOMAIN}` and the apex `${DOMAIN_NAME}` through Traefik. Only
