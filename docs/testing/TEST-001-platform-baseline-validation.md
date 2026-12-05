@@ -59,7 +59,7 @@ This document is a test plan, not a test result.
 | TC-012 | Deployment | Dispatch a controlled staging deployment for one low-impact application service. Expect checkout, environment merge, build, and `--no-deps` deployment to complete. | Workflow log |
 | TC-013 | Rollback | Restore the previous approved version using a documented method. Expect services and data to remain valid. | Rollback record; procedure currently TBD |
 | TC-014 | PostgreSQL | Confirm all default PostgreSQL consumers connect, health is healthy, and data persists across a controlled restart. | Query and restart evidence |
-| TC-015 | MariaDB | Confirm MariaDB health and, if optional WordPress is enabled, its database connectivity. Do not imply WordPress is default. | Health and optional service evidence |
+| TC-015 | MariaDB | Confirm MariaDB health and its database connectivity for the default WordPress homepage. | Health and service evidence |
 | TC-016 | Local AI inference | Call the configured local endpoint through LiteLLM. Expect a valid response and local health before and after. | Redacted request class and response status |
 | TC-017 | Cloud AI routing | Send an approved non-sensitive cloud-tagged request. Expect the configured cloud route to respond without recording credentials. | Routing log and status |
 | TC-018 | Privacy-sensitive routing | Send an approved privacy-tagged test request. Expect local routing and no fallback to cloud. | Smart-router log |

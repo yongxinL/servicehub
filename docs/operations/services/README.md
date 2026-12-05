@@ -45,7 +45,7 @@ Project-specific service guides cover build, configuration, and setup. Each guid
 - [Traefik](traefik.md) — edge router and TLS termination.
 - [VictoriaLogs](victorialogs.md) — log aggregation.
 - [VictoriaMetrics](victoriametrics.md) — time-series metrics store.
-- [WordPress](wordpress.md) — optional CMS alternative to Confluence.
+- [WordPress](wordpress.md) — default homepage and Keystone OIDC provider.
 
 ## Safe Use
 

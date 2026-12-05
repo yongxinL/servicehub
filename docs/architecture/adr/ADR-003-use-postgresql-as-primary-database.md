@@ -27,11 +27,11 @@ related_documents:
 
 ## Context
 
-The default platform requires relational storage for Authentik, Forgejo, LiteLLM, Confluence, and Stalwart. MariaDB also exists for an optional WordPress path.
+The default platform requires relational storage for Authentik, Forgejo, LiteLLM, Confluence, and Stalwart. MariaDB is used by the default WordPress homepage and Keystone OIDC (ADR-012).
 
 ## Decision
 
-Use PostgreSQL 16 as the primary relational platform for default ServiceHub workloads. Retain MariaDB only for the optional WordPress alternative.
+Use PostgreSQL 16 as the primary relational platform for default ServiceHub workloads (Authentik, Forgejo, LiteLLM, Confluence, Stalwart). Retain MariaDB for the default WordPress homepage and Keystone OIDC (ADR-012).
 
 ## Decision Drivers
 
@@ -49,7 +49,7 @@ Use PostgreSQL 16 as the primary relational platform for default ServiceHub work
 
 ## Rationale
 
-All default database consumers in `compose/*.yml` connect to `dbsvcpgsqldb`. `env.example` states that MariaDB is not used by the default stack. The backup workflow performs `pg_dump` and `pg_dumpall` against PostgreSQL.
+All default database consumers in `compose/*.yml` connect to `dbsvcpgsqldb` except WordPress (`webappwpress`), which connects to MariaDB (`inframariadb`) per ADR-012. The backup workflow performs `pg_dump` and `pg_dumpall` against PostgreSQL.
 
 ## Positive Consequences
 

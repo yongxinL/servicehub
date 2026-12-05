@@ -6,10 +6,16 @@
 #   compose/route.yml   route*   Edge routing + TLS termination (Traefik)
 #   compose/infra.yml   infra*   Databases (MariaDB + PostgreSQL) + Authentik identity
 #   compose/devops.yml  devops*  Source control + CI (Forgejo + Actions runner)
-#   compose/webapp.yml  webapp*  Homepage / CMS + cloud drive (Confluence + oCIS)
+#   compose/webapp.yml  webapp*  Homepage / CMS + cloud drive (WordPress + oCIS)
 # Per ADR-009 the AI platform (compose/aiserv.yml) and mail platform
 # (compose/mailsv.yml) remain outside this OCI deployment. Per ADR-010, the
 # self-hosted observability stack (compose/obsvce.yml) is included in OCI scope.
+#
+# HOMEPAGE (ADR-012): the default homepage is WordPress (`webappwpress` in
+# compose/webapp.yml). The optional Confluence rollback is an include-only
+# fragment (shared/confluence/compose.yml) that is swapped in by editing this
+# include line on the target host — see docs/operations/services/confluence.md.
+# Both claim ${WORKSPACE_DOMAIN} and the apex domain; never run both at once.
 #
 # Deploy with: docker compose up -d --build
 #

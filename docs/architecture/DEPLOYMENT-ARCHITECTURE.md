@@ -72,7 +72,7 @@ The repository does not contain evidence that a production deployment, certifica
 6. Restore `.env` only when it is missing on the target (bootstrap-only; an existing file is never overwritten).
 7. Run `scripts/setup.sh` to merge new variables and regenerate the admin rules.
 8. On production only, restore `acme.json` only when it is missing on the target (bootstrap-only), to `${APPS_DATA}/shared/certs/acme.json` with root ownership and mode `600`.
-9. Validate the service input against a fixed allowlist (`webappconf`, `webappocis`, plus `all`), then run `docker compose up -d --build --no-deps` for it — `all` expands to that fixed list with `webappocisinit` first, not to a service-name prefix filter (`aiserv*` and `mailsv*` are excluded; `obsvce*` is deployed manually for Phase 1). Production deploys are additionally restricted to the `main` branch.
+9. Validate the service input against a fixed allowlist (`webappwpress`, `webappconf`, `webappocis`, plus `all`), then run `docker compose up -d --build --no-deps` for it — `all` expands to the default app allowlist (`webappwpress`, `webappocis` with `webappocisinit` first), not to a service-name prefix filter (`aiserv*` and `mailsv*` are excluded; `obsvce*` is deployed manually for Phase 1). `webappconf` is an explicit optional Confluence rollback target (ADR-012) and is never part of `all`. Production deploys are additionally restricted to the `main` branch.
 
 The workflow validates SSH and rsync availability and target inputs, but it does not perform post-deployment application checks.
 

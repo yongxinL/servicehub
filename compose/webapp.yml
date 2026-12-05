@@ -1,61 +1,78 @@
 services:
-    # webappconf — Confluence homepage / CMS. Docs: docs/operations/services/confluence.md
-    webappconf:
-        build:
-            context: ../shared/confluence/
-            args:
-                - IMAGE_TAG=${WORKSPACE_TAG}
-                - WEBAPP_CONF_PLUGINS=${WEBAPP_CONF_PLUGINS}
+    # webappwpressdbinit — one-shot WordPress MariaDB provisioner. Docs: ADR-012 Phase 3.
+    # Runs with: docker compose --profile provisioning run --rm webappwpressdbinit
+    # NOT part of the default stack. Creates/updates the WordPress database and
+    # dedicated least-privilege user, then exits.
+    webappwpressdbinit:
+        image: mariadb:11.8
+        command: /usr/local/bin/provision-wordpress.sh
         depends_on:
-            infraauth:
+            inframariadb:
                 condition: service_healthy
         environment:
-            - ATL_PROXY_NAME=${WORKSPACE_DOMAIN}
-            - ATL_PROXY_PORT=443
-            - JVM_MAXIMUM_MEMORY=3072m
-            - JVM_MINIMUM_MEMORY=1024m
-            - ATL_TOMCAT_PORT=8090
-            - ATL_TOMCAT_SCHEME=https
-            - ATL_TOMCAT_MAXTHREADS=48
-            - ATL_TOMCAT_MINSPARETHREAD=6
-            - ATL_TOMCAT_MAXHTTPHEADERSIZE=8192
-            - ATL_DB_POOLMAXSIZE=125
-            - ATL_DB_TYPE=postgresql
-            - ATL_JDBC_URL=jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${WORKSPACE_DBNAME}
-            - ATL_JDBC_USER=${DB_ADMIN_USER}
-            - ATL_JDBC_PASSWORD=${DB_ADMIN_PASSWORD}
-            - JVM_SUPPORT_RECOMMENDED_ARGS=-Dmail.smtp.ssl.protocols=TLSv1.2 -Dupm.pac.disable=true --Datlassian.upm.signature.check.disabled=true
+            - MARIADB_HOST=${MARIADB_HOST}
+            - MARIADB_PORT=${MARIADB_PORT}
+            # The provisioner uses the MariaDB root account (MARIADB_ROOT_PASSWORD
+            # equals DB_ADMIN_PASSWORD) to create databases and users with full
+            # administrative authority. The dedicated WordPress credentials are
+            # passed separately and never exposed to the long-running webappwpress.
+            - DB_ADMIN_USER=root
+            - DB_ADMIN_PASSWORD=${DB_ADMIN_PASSWORD}
+            - WORKSPACE_DBNAME=${WORKSPACE_DBNAME}
+            - WORDPRESS_DB_USER=${WORDPRESS_DB_USER}
+            - WORDPRESS_DB_PASSWORD=${WORDPRESS_DB_PASSWORD}
+        networks:
+            - subnet
+        profiles:
+            - provisioning
+        volumes:
+            - ../shared/mariadb/provision-wordpress.sh:/usr/local/bin/provision-wordpress.sh:ro
+
+    # webappwpress — WordPress homepage / CMS. Docs: docs/operations/services/wordpress.md
+    webappwpress:
+        build:
+            context: ../shared/wordpress/
+        depends_on:
+            routetraefik:
+                condition: service_healthy
+            inframariadb:
+                condition: service_healthy
+        environment:
+            - WORDPRESS_DB_HOST=${MARIADB_HOST}
+            - WORDPRESS_DB_NAME=${WORKSPACE_DBNAME}
+            - WORDPRESS_DB_USER=${WORDPRESS_DB_USER}
+            - WORDPRESS_DB_PASSWORD=${WORDPRESS_DB_PASSWORD}
+            # Disable the built-in plugin/theme file editor (ADR-012 hardening).
+            # Image-managed updates via Compose remain available.
+            - WORDPRESS_CONFIG_EXTRA=define('DISALLOW_FILE_EDIT', true);
         healthcheck:
-            test: [ "CMD", "curl", "-f", "http://localhost:8090/status"]
+            # PHP execution + MariaDB query + WordPress core files; no secrets exposed.
+            test: ["CMD", "php", "/usr/local/bin/healthcheck.php"]
             start_period: 60s
             interval: 30s
             retries: 5
-            timeout: 5s
-        image: webappconf:latest
+            timeout: 10s
+        image: webappwpress:latest
         labels:
             # Enable Traefik for this container
             - "traefik.enable=true"
             # Use the 'websecure' (HTTPS) entry point
-            - "traefik.http.routers.webappconf.entrypoints=websecure"
-            # Match incoming requests on a specific hostname
-            - "traefik.http.routers.webappconf.rule=Host(`${WORKSPACE_DOMAIN}`) || Host(`${DOMAIN_NAME}`)"
+            - "traefik.http.routers.webappwpress.entrypoints=websecure"
+            # Match incoming requests on a specific hostname (plus the apex domain)
+            - "traefik.http.routers.webappwpress.rule=Host(`${WORKSPACE_DOMAIN}`) || Host(`${DOMAIN_NAME}`)"
             # Assign the router to a named Traefik service
-            - "traefik.http.routers.webappconf.service=webappconf"
+            - "traefik.http.routers.webappwpress.service=webappwpress"
             # Define the internal container port for routing
-            - "traefik.http.services.webappconf.loadbalancer.server.port=8090"
+            - "traefik.http.services.webappwpress.loadbalancer.server.port=80"
             # Enable TLS on this router
-            - "traefik.http.routers.webappconf.tls=true"
-            # Apply a compression middleware
-            - "traefik.http.routers.webappconf.middlewares=secure-chain@file,webappconf-compress"
-            # Define settings for the compression middleware
-            - "traefik.http.middlewares.webappconf-compress.compress=true"
+            - "traefik.http.routers.webappwpress.tls=true"
             # Use Let's Encrypt for certificate management or Self-signed certificate
-            - "traefik.http.routers.webappconf.tls.certresolver=${CERTRESOLVER}"
+            - "traefik.http.routers.webappwpress.tls.certresolver=${CERTRESOLVER}"
         networks:
             - subnet
         restart: unless-stopped
         volumes:
-            - ${APPS_DATA}/webapp/confluence:/var/atlassian/application-data/confluence
+            - ${APPS_DATA}/webapp/wordpress:/var/www/html
 
     # webappocisinit — oCIS config/data directory ownership initialiser. Docs: docs/operations/services/owncloud.md
     webappocisinit:
