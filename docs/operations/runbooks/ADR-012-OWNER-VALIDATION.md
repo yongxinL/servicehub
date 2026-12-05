@@ -4,13 +4,13 @@ project_code: SVCHUB
 document_type: RUNBOOK
 document_id: RUNBOOK-ADR-012-OWNER-VALIDATION
 title: ADR-012 Owner Validation Checklist — WordPress and Keystone OIDC Migration
-version: "1.0"
+version: "1.1"
 status: Planned
 lifecycle_stage: Operations
 owner: George Li
 maintainer: George Li
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 tags:
   - servicehub
   - runbook
@@ -35,7 +35,7 @@ related_documents:
 
 This runbook is the single authoritative owner validation checklist for the ADR-012 migration:
 
-> **WordPress as the default ServiceHub homepage, Keystone OIDC as the proposed identity provider, MariaDB as the sole relational engine.**
+> **WordPress as the default ServiceHub homepage, Keystone OIDC as the proposed identity provider, MariaDB for WordPress/Keystone, PostgreSQL for Forgejo.**
 
 It records the automated Phase 4 evidence already obtained and defines the interactive owner tests required before Forgejo or oCIS OIDC cutover.
 
@@ -56,6 +56,19 @@ PHASE 4 AUTOMATED READINESS CLOSED — OWNER MANUAL VALIDATION PENDING
 ```
 
 This runbook closes the automated Phase 4 scope **without** authorising Forgejo or oCIS cutover.
+
+---
+
+## Merge Status
+
+The ADR-012 foundation is ready for merge as a staged foundation. Relying-party cutovers are separate phases.
+
+```text
+ADR-012 FOUNDATION READY FOR MERGE
+OWNER MANUAL IDENTITY VALIDATION AND RELYING-PARTY CUTOVERS REMAIN OPEN
+```
+
+The owner may merge the foundation without authorising relying-party cutover.
 
 ---
 
@@ -293,19 +306,23 @@ Because no end-session endpoint is advertised:
 
 ---
 
-## Final Phase 4 Owner Decision
+## Foundation Merge Decision
 
 ```text
-[ ] ACCEPT PHASE 4 MANUAL VALIDATION
+[ ] ACCEPT FOUNDATION FOR MERGE
 [ ] REQUEST CHANGES
 [ ] DEFER
 ```
 
-**State explicitly:**
+---
+
+## Identity Cutover Decision
 
 ```text
-Forgejo and oCIS migration must not begin until the owner records acceptance.
+[ ] NOT YET AUTHORISED
 ```
+
+The owner may merge the foundation without authorising relying-party cutover.
 
 ---
 
@@ -322,6 +339,24 @@ PHASE 4 AUTOMATED READINESS CLOSED — OWNER MANUAL VALIDATION PENDING
 ```
 
 This closes the automated Phase 4 scope without authorising Forgejo or oCIS cutover.
+
+---
+
+## Post-Merge Tracking
+
+The following phases remain after foundation merge:
+
+1. Owner manual Keystone OIDC validation (Section A–J of this runbook).
+2. Security-suite decision (Wordfence vs. iThemes).
+3. Full fresh-container restore rehearsal.
+4. Forgejo OIDC migration planning and implementation (identity only; database stays PostgreSQL).
+5. oCIS compatibility analysis and OIDC migration.
+6. Owner acceptance of both relying parties.
+7. Authentik stop without data deletion.
+8. Rollback observation period.
+9. Separate final Authentik removal decision.
+
+**ForgeJo database migration is NOT included in this list.**
 
 ---
 
