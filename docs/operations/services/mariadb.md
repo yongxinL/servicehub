@@ -1,12 +1,12 @@
 # MariaDB — ServiceHub
 
-> MySQL-compatible relational database, unused by the default stack.
+> MySQL-compatible relational database used by WordPress and Keystone OIDC (ADR-012).
 
 ## Overview
 
 [MariaDB 11.8](https://mariadb.org/) provides a MySQL-compatible relational database. It is defined by the `inframariadb` service in [`compose/infra.yml`](../../../compose/infra.yml) and built from [`shared/mariadb/Dockerfile`](../../../shared/mariadb/Dockerfile) (`FROM mariadb:11.8`).
 
-> **Note:** No service in the default stack uses MariaDB — Authentik, Forgejo, LiteLLM and Confluence all use [PostgreSQL](postgresql.md). The service is kept available for future MySQL-backed services; leave `MARIADB_DATABASES` empty if you don't need it.
+> **Note:** WordPress (`webappwpress`) and Keystone OIDC now use MariaDB (ADR-012). Authentik, Forgejo, LiteLLM, and Confluence use [PostgreSQL](postgresql.md). The service is kept available for future MySQL-backed services; leave `MARIADB_DATABASES` empty if you don't need it.
 
 ## Service details
 

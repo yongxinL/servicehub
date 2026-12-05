@@ -76,7 +76,7 @@ This diagram is an architectural summary, not a complete dependency graph. Exact
 | Relational data | `compose/infra.yml` | `infrapgsql`, `inframariadb` |
 | Identity | `compose/infra.yml` | `infraauth`, `infraauthwrk`, `infraauthinit` |
 | Developer services | `compose/devops.yml` | `devopsforgejo`, `devopsrunner`, `devopsforgejoinit` |
-| Web applications | `compose/webapp.yml` | `webappconf`, `webappocis`, `webappocisinit` |
+| Web applications | `compose/webapp.yml` | `webappwpress`, `webappocis`, `webappocisinit` |
 | Observability (OCI — partially restored by ADR-010) | `compose/obsvce.yml` | `obsvcealloy`, `obsvcevm`, `obsvcevlogs`, `obsvcegrafana`, `obsvcegrafanainit` |
 
 ## Security Boundaries
@@ -126,7 +126,7 @@ Configuration files under `shared/` are mostly read-only mounts. Off-host durabi
 - Traefik's Docker provider requires Docker socket access.
 - Local inference is resource intensive and has a longer health-check start period.
 - Several APIs publish host ports without a documented host firewall rule.
-- Optional FastCRW and WordPress are not included by the root Compose file.
+- Optional FastCRW is not included by the root Compose file.
 
 ## Open Architecture Concerns
 

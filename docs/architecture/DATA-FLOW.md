@@ -129,7 +129,7 @@ Alloy discovers Docker container logs through the Docker socket, applies GeoIP e
 
 - Authentik, Forgejo, LiteLLM, Confluence, and Stalwart connect to `infrapgsql` through `servicehub_subnet`.
 - oCIS does not connect to `infrapgsql`; its configuration and file data are filesystem state.
-- MariaDB is available for optional WordPress and is not used by the default stack according to `env.example`.
+- MariaDB is used by WordPress (`webappwpress`) and Keystone OIDC in the default stack (ADR-012).
 - Database containers do not publish host ports.
 - Database credentials and names are interpolated from `.env`; their values are not documented.
 
