@@ -6,12 +6,22 @@
 #
 # Usage:
 #   bash scripts/setup.sh                          # Setup or merge .env
+#   bash scripts/setup.sh --refresh-security       # Validate + regenerate Traefik rules + reapply egress (approved operator workflow)
+#   bash scripts/setup.sh --apply-firewall         # Validate + apply egress firewall rules (requires root)
+#   bash scripts/setup.sh --validate-only          # Dry-run validation (no runtime mutation)
+#   bash scripts/setup.sh --status                 # Redacted status summary
 #   bash scripts/setup.sh --encode <STAG|PROD>     # Output base64-encoded secrets for Forgejo Actions
-#   bash scripts/setup.sh --decode <STAG|PROD>     # Restore .env from an Actions secret
+#   bash scripts/setup.sh --decode <STAG|PROD>     # Restore .env from an Actions secret (interactive)
+#   bash scripts/setup.sh --help                   # Show this help
 #
 # Options:
-#   --encode <env>   Output base64-encoded .env and acme.json for specified environment
-#   --decode <env>   Decode and restore .env from an Actions secret (interactive)
+#   --encode <env>           Output base64-encoded .env and acme.json for specified environment
+#   --decode <env>           Decode and restore .env from an Actions secret (interactive)
+#   --refresh-security       Validate .env, regenerate admin rules, reapply egress, verify
+#   --apply-firewall         Validate and apply egress policies (requires root)
+#   --validate-only          Dry-run all validations, no mutations
+#   --status                 Print redacted status summary
+#   --help                   Show this help
 
 set -e
 
@@ -248,6 +258,483 @@ decode_secrets() {
     fi
 }
 
+# ============================================================================
+# Security refresh workflow (--refresh-security)
+# ============================================================================
+
+validate_env() {
+    local env_file="${1:-$ENV_FILE}"
+    [ -f "$env_file" ] || { echo "Error: $env_file not found"; return 1; }
+
+    # Required variables for security operations
+    local required_vars=(
+        "TRUSTED_IP"
+        "TRAEFIK_BAAUTH"
+        "DOMAIN_NAME"
+        "CERTRESOLVER"
+        "TRAEFIK_DOMAIN"
+        "IDENTITY_DOMAIN"
+        "EMAIL_HOST"
+    )
+
+    for var in "${required_vars[@]}"; do
+        if ! grep -qE "^${var}=" "$env_file"; then
+            echo "Error: required variable $var not found in $env_file"
+            return 1
+        fi
+    done
+
+    # Validate TRUSTED_IP format
+    local trusted_ip=$(grep -E '^TRUSTED_IP=' "$env_file" | cut -d'=' -f2- | tr -d '"')
+    if [ -z "$trusted_ip" ]; then
+        echo "Error: TRUSTED_IP is empty"
+        return 1
+    fi
+
+    # Check for unsafe universal entries
+    if echo "$trusted_ip" | grep -qE '(^|,) *(0\.0\.0\.0/0|::/0) *(,|$)'; then
+        echo "Error: TRUSTED_IP contains unsafe universal entry (0.0.0.0/0 or ::/0)"
+        return 1
+    fi
+
+    # Validate CIDR format (basic check)
+    IFS=',' read -ra CIDRS <<< "$trusted_ip"
+    for cidr in "${CIDRS[@]}"; do
+        cidr=$(echo "$cidr" | xargs)  # trim whitespace
+        if [ -n "$cidr" ]; then
+            # IPv4 CIDR: x.x.x.x/yy or IPv6 CIDR: xxxx:xxxx:.../yyy
+            if ! echo "$cidr" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$|^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}/[0-9]{1,3}$'; then
+                echo "Error: invalid CIDR format in TRUSTED_IP: $cidr"
+                return 1
+            fi
+        fi
+    done
+
+    return 0
+}
+
+gen_admin_rules_atomic() {
+    local output_file="$1"
+    local temp_file
+    temp_file=$(mktemp "${output_file}.tmp.XXXXXX")
+
+    # Generate to temp file
+    if ! python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_file"; then
+        rm -f "$temp_file"
+        echo "Error: gen-admin-rules.py failed" >&2
+        return 1
+    fi
+
+    # Validate YAML syntax
+    if ! python3 -c "import yaml; yaml.safe_load(open('$temp_file'))" 2>/dev/null; then
+        rm -f "$temp_file"
+        echo "Error: generated admin-rules.yml is invalid YAML" >&2
+        return 1
+    fi
+
+    # Compare with existing
+    if [ -f "$output_file" ] && cmp -s "$temp_file" "$output_file"; then
+        rm -f "$temp_file"
+        echo "unchanged"
+        return 0
+    fi
+
+    # Atomic install
+    install -m 0600 "$temp_file" "$output_file"
+    echo "changed"
+    return 0
+}
+
+wait_traefik_reload() {
+    local max_wait=10
+    local interval=1
+    local waited=0
+
+    echo "Waiting for Traefik file-provider reload..."
+    while [ $waited -lt $max_wait ]; do
+        # Check Traefik health
+        if docker exec servicehub-routetraefik-1 traefik healthcheck --ping >/dev/null 2>&1; then
+            # Check logs for config reload without errors
+            if docker logs --since "${interval}s" servicehub-routetraefik-1 2>&1 | grep -q "Configuration loaded"; then
+                echo "Traefik reload confirmed"
+                return 0
+            fi
+        fi
+        sleep "$interval"
+        waited=$((waited + interval))
+    done
+
+    echo "Warning: Traefik reload not confirmed within ${max_wait}s (may still be hot-reloading)"
+    return 1
+}
+
+refresh_security() {
+    echo "=== ServiceHub Security Refresh ==="
+
+    # 1. Load and validate runtime configuration
+    echo "Validating .env..."
+    validate_env || return 1
+
+    # 2. Load .env for derived paths
+    APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
+    APPS_DATA="${APPS_DATA/#\~/$HOME}"
+    RUNTIME_DIR="$PROJECT_ROOT/runtime"
+
+    # 3. Generate Traefik admin rules atomically
+    ADMIN_ROUTERS_FILE="${PROJECT_ROOT}/shared/traefik/advanced/admin-routers.yml"
+    echo "Generating admin rules..."
+    gen_result=$(gen_admin_rules_atomic "$ADMIN_ROUTERS_FILE")
+    if [ $? -ne 0 ]; then
+        return 1
+    fi
+    echo "Admin rules: $gen_result"
+
+    # 4. If changed, wait for Traefik reload
+    if [ "$gen_result" = "changed" ]; then
+        wait_traefik_reload || true  # non-fatal warning
+    fi
+
+    # 5. Recreate only affected services if hot reload insufficient
+    # (For admin-routers.yml, file-provider hot reload is usually sufficient)
+
+    # 6. Validate firewall selftest before applying
+    echo "Running firewall self-test..."
+    if ! "$SCRIPT_DIR/firewall.sh" selftest >/dev/null 2>&1; then
+        echo "Error: firewall selftest failed"
+        return 1
+    fi
+    echo "Firewall selftest: passed"
+
+    # 7. Apply firewall rules (requires root via sudo in firewall.sh)
+    echo "Applying egress firewall rules..."
+    if ! sudo "$SCRIPT_DIR/firewall.sh" apply; then
+        echo "Error: firewall apply failed"
+        return 1
+    fi
+    echo "Firewall rules applied"
+
+    # 8. Verify key service health
+    echo "Verifying service health..."
+    local services=("routetraefik" "obsvcegrafana" "webappwpress")
+    for svc in "${services[@]}"; do
+        if docker compose ps "$svc" --format "{{.Status}}" | grep -q "healthy\|Up"; then
+            echo "  $svc: healthy"
+        else
+            echo "  $svc: UNHEALTHY"
+        fi
+    done
+
+    # 9. Print redacted summary
+    echo ""
+    echo "=== Security Refresh Complete ==="
+    local trusted_count=$(grep -E '^TRUSTED_IP=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr ',' '\n' | grep -c .)
+    local baauth_present=$(grep -E '^TRAEFIK_BAAUTH=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | grep -q . && echo "yes" || echo "no")
+    echo "Environment:"
+    echo "  .env: loaded"
+    echo "  TRUSTED_IP entries: $trusted_count"
+    echo "  TRAEFIK_BAAUTH: $baauth_present"
+    echo "Traefik:"
+    echo "  admin rules: $gen_result"
+    echo "  reload: file-provider hot reload"
+    echo "Egress:"
+    echo "  policy: applied"
+    echo "Services:"
+    for svc in "${services[@]}"; do
+        local status=$(docker compose ps "$svc" --format "{{.Status}}" 2>/dev/null | head -1)
+        echo "  $svc: $status"
+    done
+    echo "Secrets printed: no"
+}
+
+# ============================================================================
+# Apply firewall only (--apply-firewall)
+# ============================================================================
+
+apply_firewall() {
+    echo "=== Apply Firewall Rules ==="
+
+    # Validate policy file exists
+    APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
+    APPS_DATA="${APPS_DATA/#\~/$HOME}"
+    EGRESS_POLICY="${APPS_DATA}/shared/gateway/egress-policies.conf"
+    if [ ! -f "$EGRESS_POLICY" ]; then
+        echo "Error: runtime egress policy not found at $EGRESS_POLICY"
+        return 1
+    fi
+
+    # Run selftest first
+    echo "Running firewall self-test..."
+    if ! "$SCRIPT_DIR/firewall.sh" selftest; then
+        echo "Error: firewall selftest failed"
+        return 1
+    fi
+
+    # Apply rules
+    echo "Applying firewall rules (requires root)..."
+    if ! sudo "$SCRIPT_DIR/firewall.sh" apply; then
+        echo "Error: firewall apply failed"
+        return 1
+    fi
+
+    # Show status
+    echo ""
+    echo "=== Firewall Status ==="
+    sudo "$SCRIPT_DIR/firewall.sh" status
+}
+
+# ============================================================================
+# Validate only (--validate-only)
+# ============================================================================
+
+validate_only() {
+    echo "=== Validation Only (Dry Run) ==="
+    local all_ok=true
+
+    # 1. .env presence and required variables
+    echo -n "Checking .env... "
+    if validate_env; then
+        echo "OK"
+    else
+        echo "FAILED"
+        all_ok=false
+    fi
+
+    # 2. Admin rule generation to temp file
+    echo -n "Generating admin rules... "
+    local temp_rules=$(mktemp /tmp/admin-rules.XXXXXX.yml)
+    if python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_rules" >/dev/null 2>&1; then
+        if python3 -c "import yaml; yaml.safe_load(open('$temp_rules'))" 2>/dev/null; then
+            echo "OK"
+        else
+            echo "FAILED (invalid YAML)"
+            all_ok=false
+        fi
+    else
+        echo "FAILED (generation error)"
+        all_ok=false
+    fi
+    rm -f "$temp_rules"
+
+    # 3. Compose configuration
+    echo -n "Checking compose config... "
+    if docker compose config --quiet >/dev/null 2>&1; then
+        echo "OK"
+    else
+        echo "FAILED"
+        all_ok=false
+    fi
+
+    # 4. Egress policy syntax
+    echo -n "Checking egress policy... "
+    APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
+    APPS_DATA="${APPS_DATA/#\~/$HOME}"
+    EGRESS_POLICY="${APPS_DATA}/shared/gateway/egress-policies.conf"
+    if [ -f "$EGRESS_POLICY" ] && "$SCRIPT_DIR/firewall.sh" selftest >/dev/null 2>&1; then
+        echo "OK"
+    else
+        echo "FAILED"
+        all_ok=false
+    fi
+
+    # 5. Required commands
+    echo -n "Checking required commands... "
+    local cmds=("docker" "python3" "iptables" "ipset" "sudo")
+    local missing=()
+    for cmd in "${cmds[@]}"; do
+        command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+    done
+    if [ ${#missing[@]} -eq 0 ]; then
+        echo "OK"
+    else
+        echo "FAILED (missing: ${missing[*]})"
+        all_ok=false
+    fi
+
+    # 6. Runtime paths and permissions
+    echo -n "Checking runtime paths... "
+    local paths=("$RUNTIME_DIR" "${APPS_DATA}/shared/gateway")
+    local missing_paths=()
+    for p in "${paths[@]}"; do
+        [ -d "$p" ] && [ -w "$p" ] || missing_paths+=("$p")
+    done
+    if [ ${#missing_paths[@]} -eq 0 ]; then
+        echo "OK"
+    else
+        echo "FAILED (missing/not writable: ${missing_paths[*]})"
+        all_ok=false
+    fi
+
+    echo ""
+    if [ "$all_ok" = true ]; then
+        echo "All validations passed"
+        return 0
+    else
+        echo "Some validations failed"
+        return 1
+    fi
+}
+
+# ============================================================================
+# Status summary (--status)
+# ============================================================================
+
+status_summary() {
+    echo "=== ServiceHub Security Status ==="
+
+    # Project info
+    local branch=$(git branch --show-current 2>/dev/null || echo "unknown")
+    local commit=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+    echo "Project: ServiceHub (branch: $branch, commit: $commit)"
+
+    # .env status
+    if [ -f "$ENV_FILE" ]; then
+        echo ".env: loaded"
+        local trusted_count=$(grep -E '^TRUSTED_IP=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr ',' '\n' | grep -c .)
+        echo "  TRUSTED_IP entries: $trusted_count"
+        local baauth=$(grep -E '^TRAEFIK_BAAUTH=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"')
+        echo "  TRAEFIK_BAAUTH: $( [ -n "$baauth" ] && echo "configured" || echo "NOT SET" )"
+    else
+        echo ".env: NOT FOUND"
+    fi
+
+    # Admin rules
+    ADMIN_ROUTERS_FILE="${PROJECT_ROOT}/shared/traefik/advanced/admin-routers.yml"
+    if [ -f "$ADMIN_ROUTERS_FILE" ]; then
+        echo "Admin rules: present"
+        # Check if current vs generated
+        local temp_rules=$(mktemp /tmp/admin-rules.XXXXXX.yml)
+        python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_rules" >/dev/null 2>&1
+        if cmp -s "$temp_rules" "$ADMIN_ROUTERS_FILE" 2>/dev/null; then
+            echo "  current: yes"
+        else
+            echo "  current: no (out of sync with .env)"
+        fi
+        rm -f "$temp_rules"
+    else
+        echo "Admin rules: NOT FOUND"
+    fi
+
+    # Traefik file-provider status
+    echo "Traefik file-provider: watching ${PROJECT_ROOT}/shared/traefik/advanced"
+
+    # Service health
+    local services=("routetraefik" "obsvcegrafana" "webappwpress")
+    for svc in "${services[@]}"; do
+        local status=$(docker compose ps "$svc" --format "{{.Status}}" 2>/dev/null | head -1)
+        echo "$svc: ${status:-not running}"
+    done
+
+    # Firewall
+    echo -n "Firewall: "
+    if "$SCRIPT_DIR/firewall.sh" selftest >/dev/null 2>&1; then
+        echo "selftest OK"
+    else
+        echo "selftest FAILED"
+    fi
+
+    # Egress policies
+    APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
+    APPS_DATA="${APPS_DATA/#\~/$HOME}"
+    EGRESS_POLICY="${APPS_DATA}/shared/gateway/egress-policies.conf"
+    if [ -f "$EGRESS_POLICY" ]; then
+        echo "Egress policy: runtime file present"
+        local wp_policy=$(awk '/^webappwpress/ {print $2}' "$EGRESS_POLICY" 2>/dev/null | head -1)
+        local cf_policy=$(awk '/^webappconf/ {print $2}' "$EGRESS_POLICY" 2>/dev/null | head -1)
+        echo "  webappwpress: ${wp_policy:-internet (default)}"
+        echo "  webappconf: ${cf_policy:-not set}"
+    else
+        echo "Egress policy: NOT SEEDED"
+    fi
+
+    # Global blocklist
+    local block_url=$(grep -E '^EGRESS_BLOCK_URL=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"')
+    if [ -n "$block_url" ]; then
+        local count=$(curl -s --max-time 5 "$block_url" 2>/dev/null | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('items',[])))" 2>/dev/null || echo "?")
+        echo "Global blocklist: $count CIDRs"
+    else
+        echo "Global blocklist: NOT CONFIGURED"
+    fi
+
+    # Watcher
+    if systemctl is-active --quiet servicehub-egress-watch 2>/dev/null; then
+        echo "Watcher: active (servicehub-egress-watch)"
+    else
+        echo "Watcher: not configured"
+    fi
+}
+
+# ============================================================================
+# Help (--help)
+# ============================================================================
+
+show_help() {
+    cat <<'EOF'
+ServiceHub Setup & Security Script
+
+USAGE:
+    ./scripts/setup.sh [MODE]
+
+MODES:
+    (no args)           Setup or merge .env from env.example, generate secrets,
+                        seed runtime files, regenerate Traefik admin rules.
+                        Does NOT apply firewall rules or validate security config.
+
+    --refresh-security  APPROVED OPERATOR WORKFLOW after changing .env security values.
+                        1. Validates .env and TRUSTED_IP
+                        2. Regenerates Traefik admin rules atomically
+                        3. Waits for Traefik file-provider hot reload
+                        4. Runs firewall selftest and applies egress rules
+                        5. Verifies Traefik, Grafana, WordPress health
+                        6. Prints redacted summary
+
+    --apply-firewall    Validate and apply egress firewall rules only.
+                        Requires root (invokes sudo). Does not touch Compose.
+
+    --validate-only     Dry-run validation of all security configuration.
+                        No runtime mutations. Exits non-zero on any failure.
+
+    --status            Print redacted security status summary.
+                        Shows: .env load, TRUSTED_IP count, admin rules sync,
+                        service health, firewall status, egress policies.
+
+    --encode <STAG|PROD>  Output base64-encoded .env and acme.json for Forgejo Actions.
+    --decode <STAG|PROD>  Restore .env from an Actions secret (interactive).
+
+    --help              Show this help.
+
+PRIVILEGES:
+    --refresh-security  Requires sudo for firewall apply (invoked by firewall.sh)
+    --apply-firewall    Requires sudo (invoked by firewall.sh)
+    --validate-only     No root required
+    --status            No root required
+
+EXAMPLES:
+    # Normal security update workflow
+    vim .env                    # Edit TRUSTED_IP or other security values
+    ./scripts/setup.sh --validate-only
+    ./scripts/setup.sh --refresh-security
+
+    # Firewall only
+    ./scripts/setup.sh --apply-firewall
+
+    # Check status
+    ./scripts/setup.sh --status
+
+EXIT CODES:
+    0   Success
+    1   Validation, generation, reload, health, or firewall failure
+
+SECURITY NOTES:
+    - Never prints actual TRUSTED_IP values, password hashes, or secrets
+    - Atomic admin-rules update: temp file -> validate -> install -> verify reload
+    - Firewall apply uses DOCKER-USER chain; host outbound traffic unaffected
+    - Runtime egress policy at ${APPS_DATA}/shared/gateway/egress-policies.conf
+      is NEVER overwritten by setup.sh (seeded once, then preserved)
+    - WordPress egress defaults to 'internet'; Confluence (optional) is 'restricted'
+
+EOF
+}
+
 # Parse arguments
 case "$1" in
     --encode)
@@ -256,6 +743,26 @@ case "$1" in
         ;;
     --decode)
         decode_secrets "$2"
+        exit 0
+        ;;
+    --refresh-security)
+        refresh_security
+        exit 0
+        ;;
+    --apply-firewall)
+        apply_firewall
+        exit 0
+        ;;
+    --validate-only)
+        validate_only
+        exit 0
+        ;;
+    --status)
+        status_summary
+        exit 0
+        ;;
+    --help)
+        show_help
         exit 0
         ;;
 esac

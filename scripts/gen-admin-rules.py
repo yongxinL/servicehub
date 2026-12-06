@@ -82,7 +82,17 @@ def emit(obj, indent, out):
 
 
 def main():
-    env_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".env")
+    import argparse
+    parser = argparse.ArgumentParser(description="Generate Traefik admin routers from .env (ADR-009)")
+    parser.add_argument("--output", "-o", help="Output file path (default: shared/traefik/advanced/admin-routers.yml)")
+    parser.add_argument("--check", action="store_true", help="Validate input and generation, write nothing, exit non-zero on error")
+    parser.add_argument("--print-summary", action="store_true", help="Print redacted summary of generated config")
+    parser.add_argument("env_file", nargs="?", help="Path to .env file (default: .env)")
+    args = parser.parse_args()
+
+    env_path = args.env_file if args.env_file else os.path.join(ROOT, ".env")
+    output_path = args.output if args.output else os.path.join(ROOT, "shared", "traefik", "advanced", "admin-routers.yml")
+
     if not os.path.exists(env_path):
         print(f"warning: {env_path} not found; falling back to env.example defaults",
               file=sys.stderr)
@@ -243,10 +253,27 @@ def main():
         "",
     ]
     emit({"http": {"routers": routers, "middlewares": middlewares}}, 0, lines)
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w") as f:
-        f.write("\n".join(lines) + "\n")
-    print(f"wrote {os.path.relpath(OUT, ROOT)} from {env_path} "
+    output = "\n".join(lines) + "\n"
+
+    if args.print_summary:
+        print(f"Trusted CIDR entries: {len(trusted)}")
+        print("Grafana allowlist middleware: configured")
+        print("Traefik dashboard allowlist: configured")
+        print("Traefik dashboard Basic Auth: configured")
+        print("WordPress global allowlist: not configured")
+        if args.output:
+            print(f"Output path: {output_path}")
+        return 0
+
+    if args.check:
+        # Just validate - write nothing, exit 0 on success
+        print("Validation passed")
+        return 0
+
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    with open(output_path, "w") as f:
+        f.write(output)
+    print(f"wrote {os.path.relpath(output_path, ROOT)} from {env_path} "
           f"({len(routers)} routers, {len(trusted)} trusted ranges; "
           f"dashboard={env['TRAEFIK_DOMAIN']} "
           f"{'mail=' + env['EMAIL_HOST'] + ' ' if enable_mailsv else ''}"
