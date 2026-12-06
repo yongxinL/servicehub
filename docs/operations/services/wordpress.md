@@ -10,7 +10,7 @@ WordPress is the default web application, defined by the `webappwpress` service 
 
 [Confluence](confluence.md) is preserved as an optional, stopped-by-default rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
 
-> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. Keystone OIDC discovery is currently blocked by the nginx dot-file rule, Forgejo and oCIS are not yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired.
+> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. The nginx discovery exception, the pinned Keystone OIDC plugin, and the WordPress hardening baseline are in place, but Forgejo and oCIS are **not** yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired. Owner interactive validation is **PENDING** — see [ADR-012 Owner Validation Checklist](../../runbooks/ADR-012-OWNER-VALIDATION.md).
 
 ## Service details
 
@@ -71,6 +71,23 @@ Container settings applied by the compose file:
 `WORDPRESS_DB_*` are the only WordPress database variables; they map to `MARIADB_HOST`, `WORKSPACE_DBNAME` and the shared `DB_ADMIN_*` credentials in [`compose/webapp.yml`](../../../compose/webapp.yml). There is no separate WordPress credential set — do not add one without also updating `shared/mariadb/create-multiple-databases.sh`.
 
 `DISALLOW_FILE_EDIT` is applied through the image's own `WORDPRESS_CONFIG_EXTRA` templating hook in the generated `wp-config.php`; the file is never hand-edited.
+
+### Database credential exposure (accepted residual risk)
+
+The current WordPress deployment receives the existing MariaDB account through Docker environment variables. This is accepted for the current small, operator-controlled deployment. Docker/host administrators can inspect these values, and compromise of WordPress may expose the database credential. The current account privilege scope must therefore be treated as an **accepted risk, not as least-privilege isolation**.
+
+Concretely:
+
+- Only trusted operators with host or Docker daemon access can inspect container environment values. Ordinary WordPress users and unauthenticated website users cannot access the container command line or Docker inspection APIs.
+- Anyone with root, Docker daemon, Docker socket, Compose-host, or equivalent container-management access can inspect container configuration and environment values. Docker daemon access is effectively host-root-equivalent and must remain restricted to trusted operators.
+- Container environment variables may also be exposed by diagnostics, support bundles, crash reports, careless `docker inspect`, full environment dumps, or compromised processes.
+- WordPress/PHP application compromise may still expose database credentials, because the application must use them — regardless of whether they arrive through environment variables or files.
+- Moving the credentials to files would change the exposure mechanics but would **not** reduce database privileges.
+- Using the existing/default MariaDB administrator or cross-database account means a WordPress compromise may affect databases beyond WordPress.
+
+The WordPress image expects the target database to already exist. WordPress does not create the MariaDB database — the MariaDB initialization path (see [`env.example`](../../../env.example) `MARIADB_DATABASES` and `shared/mariadb/create-multiple-databases.sh`) remains responsible for creating it. WordPress must stay in `MARIADB_DATABASES` or its database will not be created on first MariaDB start.
+
+The real credential values live only in the Git-ignored runtime `.env`. They must never appear in tracked Compose files, `env.example`, Dockerfiles, scripts, documentation, build arguments, image labels, health-check output, or logs.
 
 ## Outbound egress policy
 

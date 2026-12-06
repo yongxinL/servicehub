@@ -20,6 +20,17 @@ RUN install-php-extensions \
     exif \
     fileinfo
 
+# 3a. Keystone OIDC v3.1.0 (pinned, checksum-verified) — image-managed plugin.
+# Official release: https://github.com/wenisch-tech/wordpress-keystone-oidc/releases/tag/v3.1.0
+# SHA256: c866b56119da31cfab8653b2d047f36e2327e1213289992acb742e3c6fbf60d7
+ARG KEYSTONE_OIDC_VERSION=3.1.0
+ARG KEYSTONE_OIDC_SHA256=c866b56119da31cfab8653b2d047f36e2327e1213289992acb742e3c6fbf60d7
+RUN set -euo pipefail; \
+    curl -fsSL -o /tmp/keystone-oidc.zip "https://github.com/wenisch-tech/wordpress-keystone-oidc/releases/download/v${KEYSTONE_OIDC_VERSION}/keystone-oidc-${KEYSTONE_OIDC_VERSION}.zip"; \
+    echo "${KEYSTONE_OIDC_SHA256}  /tmp/keystone-oidc.zip" | sha256sum -c -; \
+    unzip -q /tmp/keystone-oidc.zip -d /usr/src/wordpress/wp-content/plugins/; \
+    rm /tmp/keystone-oidc.zip
+
 # 3. Align www-data UID/GID with host to fix permission issues
 ARG WWW_DATA_UID=1000
 ARG WWW_DATA_GID=1000

@@ -1,9 +1,8 @@
-# Optional WordPress homepage — NOT included by docker-compose.yml.
+# WordPress homepage — NOT included by docker-compose.yml.
 #
-# To switch the default homepage from Confluence to WordPress:
-#   1. Stop webappconf:  docker compose stop webappconf
-#   2. In docker-compose.yml, replace `- compose/webapp.yml` with `- shared/wordpress/compose.yml`
-#   3. Ensure MARIADB_DATABASES="${WORKSPACE_DBNAME}" in .env, then: docker compose up -d --build
+# The default WordPress homepage is provided by `compose/webapp.yml` which is
+# included in the root `docker-compose.yml`. This file is preserved as an
+# alternative compose fragment for reference and manual testing only.
 #
 # Docs: docs/operations/services/wordpress.md
 services:
@@ -16,13 +15,21 @@ services:
                 condition: service_healthy
             inframariadb:
                 condition: service_healthy
-            infraauth:
-                condition: service_started
         environment:
             - WORDPRESS_DB_HOST=${MARIADB_HOST}
             - WORDPRESS_DB_NAME=${WORKSPACE_DBNAME}
             - WORDPRESS_DB_USER=${DB_ADMIN_USER}
             - WORDPRESS_DB_PASSWORD=${DB_ADMIN_PASSWORD}
+            # Disable the built-in plugin/theme file editor (ADR-012 hardening).
+            # Image-managed updates via Compose remain available.
+            - WORDPRESS_CONFIG_EXTRA=define('DISALLOW_FILE_EDIT', true);
+        healthcheck:
+            # PHP execution + MariaDB query + WordPress core files; no secrets exposed.
+            test: ["CMD", "php", "/usr/local/bin/healthcheck.php"]
+            start_period: 60s
+            interval: 30s
+            retries: 5
+            timeout: 10s
         image: webappwpress:latest
         labels:
             # Enable Traefik for this container
