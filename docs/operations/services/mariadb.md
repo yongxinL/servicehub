@@ -6,7 +6,7 @@
 
 [MariaDB 11.8](https://mariadb.org/) provides a MySQL-compatible relational database. It is defined by the `inframariadb` service in [`compose/infra.yml`](../../../compose/infra.yml) and built from [`shared/mariadb/Dockerfile`](../../../shared/mariadb/Dockerfile) (`FROM mariadb:11.8`).
 
-> **Note:** WordPress (`webappwpress`) uses MariaDB as the default homepage database (ADR-012). Forgejo remains on [PostgreSQL](postgresql.md). Authentik and LiteLLM use PostgreSQL and are outside the default OCI stack (ADR-009). `MARIADB_DATABASES` must include `${WORKSPACE_DBNAME}` for WordPress.
+> **Note:** WordPress (`webappwpress`) and ForgeJo (`devopsforgejo`) both use MariaDB in the default stack (ADR-012). Authentik and LiteLLM use PostgreSQL and are outside the default OCI stack (ADR-009). `MARIADB_DATABASES` must include `${WORKSPACE_DBNAME}` (WordPress) and `${SOURCECODE_DBNAME}` (ForgeJo).
 
 ## Service details
 
@@ -26,7 +26,7 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 |---|---|
 | `DB_ADMIN_USER` | Shared username created as the superuser |
 | `DB_ADMIN_PASSWORD` | Password for `DB_ADMIN_USER` (also used as the root password) |
-| `MARIADB_DATABASES` | Comma-separated databases to create on first start (default: `${WORKSPACE_DBNAME}`) |
+| `MARIADB_DATABASES` | Comma-separated databases to create on first start (default: `${SOURCECODE_DBNAME},${WORKSPACE_DBNAME}`) |
 | `MARIADB_HOST` / `MARIADB_PORT` | In-network connection target exposed to other services (`inframariadb:3306`) |
 
 ## Multiple databases

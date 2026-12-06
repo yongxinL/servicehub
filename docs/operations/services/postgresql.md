@@ -1,6 +1,6 @@
 # PostgreSQL — ServiceHub
 
-> The primary relational database for Authentik, Forgejo, LiteLLM and Confluence.
+> The primary relational database for Authentik, LiteLLM and Confluence.
 
 ## Overview
 
@@ -22,12 +22,13 @@
 | Service | Database variable |
 |---|---|
 | Authentik (`infraauth` / `infraauthwrk`) | `IDENTITY_DBNAME` |
-| Forgejo (`devopsforgejo`) | `SOURCECODE_DBNAME` |
 | LiteLLM (`aiservlitellm`) | `AIGATE_DBNAME` |
 | Confluence (`webappconf`, optional homepage rollback) | `WORKSPACE_DBNAME` |
 | Stalwart (`mailsvstalwart`) | `POSTOFFICE_DBNAME` — sole mail data store (accounts, messages, indexes, blobs) (disabled; OCI blocks port 25) |
 
 `webappocis` (oCIS) is **not** a PostgreSQL consumer. It uses local configuration and file storage under `${APPS_DATA}/webapp/ocis`; PostgreSQL still holds the Authentik identity data used by the oCIS OIDC flow.
+
+Forgejo (`devopsforgejo`) is **not** a PostgreSQL consumer — it uses MariaDB (see [MariaDB](mariadb.md)). Any pre-existing `SOURCECODE_DBNAME` database in PostgreSQL is retained for rollback and must not be deleted without a separate owner-approved cleanup.
 
 ## Configuration
 
@@ -40,10 +41,10 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 | `POSTGRES_DATABASES` | Comma-separated databases to create on first start |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | In-network connection target exposed to other services (`infrapgsql:5432`) |
 
-The default `POSTGRES_DATABASES` creates every service database:
+The default `POSTGRES_DATABASES` creates every service database (Forgejo moved to MariaDB):
 
 ```bash
-POSTGRES_DATABASES="${IDENTITY_DBNAME},${SOURCECODE_DBNAME},${AIGATE_DBNAME},${WORKSPACE_DBNAME},${POSTOFFICE_DBNAME}"
+POSTGRES_DATABASES="${IDENTITY_DBNAME},${AIGATE_DBNAME},${WORKSPACE_DBNAME},${POSTOFFICE_DBNAME}"
 ```
 
 ## Multiple databases

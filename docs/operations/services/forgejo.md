@@ -16,12 +16,12 @@ Forgejo Actions provides the stack's CI/CD — including the deployment of Servi
 | Compose file | `compose/devops.yml` |
 | URL | `https://${SOURCECODE_DOMAIN}` |
 | Internal port | 3000 (published through Traefik) |
-| Database | PostgreSQL (`${SOURCECODE_DBNAME}`) |
+| Database | MariaDB (`${SOURCECODE_DBNAME}`) |
 | Data persistence | `${APPS_DATA}/devops/forgejo/data` (mounted at `/data`) |
 | Image tag | `SOURCECODE_TAG` (default `16`) |
 | Volume ownership | `1000:1000` (normally by `devopsforgejoinit`) |
 | Health check | `curl -fsS http://localhost:3000/api/healthz` every 30 s (20 s startup delay) |
-| Depends on | `infrapgsql` (healthy), `infraauth` (healthy) |
+| Depends on | `inframariadb` (healthy), `infraauth` (healthy) |
 
 ## Configuration
 
@@ -30,10 +30,10 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 | Variable | Description |
 |---|---|
 | `SOURCECODE_DOMAIN` | Forgejo hostname (e.g. `git.example.com`) |
-| `SOURCECODE_DBNAME` | PostgreSQL database name (must be in `POSTGRES_DATABASES`) |
+| `SOURCECODE_DBNAME` | MariaDB database name (must be in `MARIADB_DATABASES`) |
 | `SOURCECODE_TAG` | Forgejo image tag passed to the Dockerfile as `IMAGE_TAG` |
-| `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | Shared PostgreSQL credentials |
-| `POSTGRES_HOST` / `POSTGRES_PORT` | PostgreSQL connection target (`infrapgsql:5432`) |
+| `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | Shared MariaDB credentials |
+| `MARIADB_HOST` / `MARIADB_PORT` | MariaDB connection target (`inframariadb:3306`) |
 | `EMAIL_HOST` / `EMAIL_PORT` | Outbound SMTP endpoint |
 | `EMAIL_USER` / `EMAIL_PASS` / `EMAIL_FROM` | Outbound SMTP credentials and sender |
 | `APPS_DATA` | Host path for the `/data` bind mount |
@@ -46,7 +46,9 @@ Container settings applied by the compose file:
 | `FORGEJO__server__DOMAIN` | `${SOURCECODE_DOMAIN}` | Hostname Forgejo reports in generated URLs |
 | `FORGEJO__server__ROOT_URL` | `https://${SOURCECODE_DOMAIN}/` | Correct clone URLs, webhooks and OAuth redirects |
 | `FORGEJO__server__DISABLE_SSH` | `true` | The SSH port is not published; only HTTPS clones are advertised |
-| `FORGEJO__database__DB_TYPE` | `postgres` | PostgreSQL backend |
+| `FORGEJO__database__DB_TYPE` | `mysql` | MariaDB backend |
+| `FORGEJO__database__HOST` | `${MARIADB_HOST}:${MARIADB_PORT}` | MariaDB connection target |
+| `FORGEJO__database__SSL_MODE` | `disable` | TLS off; the database is reached over the internal `subnet` network only |
 | `FORGEJO__openid__ENABLE_OPENID_SIGNIN` / `SIGNUP` | `false` | Local accounts only |
 | `FORGEJO__actions__ENABLED` | `true` | Enable the Forgejo Actions CI/CD unit |
 | `FORGEJO__mailer__ENABLED` / `SMTP_ADDR` / `SMTP_PORT` | `true` / `${EMAIL_HOST}` / `${EMAIL_PORT}` | Outbound SMTP |
@@ -57,6 +59,22 @@ Container settings applied by the compose file:
 The mailer uses `smtps` for the preferred implicit-TLS submission port `465`. If switching to port `587`, change `FORGEJO__mailer__PROTOCOL` to `smtp+starttls` in `compose/devops.yml`.
 
 On OCI, [OCI Email Delivery](../../../README.md#oci-email-delivery) can supply the shared `EMAIL_*` settings directly for notification email. Its `587` submission endpoint uses STARTTLS, so set `EMAIL_PORT="587"` and `FORGEJO__mailer__PROTOCOL=smtp+starttls`.
+
+### Database credential exposure (accepted residual risk)
+
+Forgejo receives the shared MariaDB account through Docker environment variables. This is accepted for the current small, operator-controlled deployment. Docker/host administrators can inspect these values, and compromise of Forgejo may expose a database account with broader privileges than the Forgejo database alone. The account privilege scope must therefore be treated as an **accepted risk, not as least-privilege isolation**.
+
+The MariaDB init script grants `DB_ADMIN_USER` full rights on every database listed in `MARIADB_DATABASES`, so a Forgejo compromise may reach databases beyond `${SOURCECODE_DBNAME}`.
+
+The real credential values live only in the Git-ignored runtime `.env`. They must never appear in tracked Compose files, `env.example`, Dockerfiles, scripts, documentation, build arguments, image labels, health-check output, or logs.
+
+### Backup
+
+The Forgejo database is a **logical** backup concern, separate from the repository filesystem:
+
+- The SQL database `${SOURCECODE_DBNAME}` is dumped as part of the MariaDB logical backup (see [BACKUP-RESTORE](../runbooks/BACKUP-RESTORE.md)).
+- Repositories, LFS objects, attachments and packages live under `${APPS_DATA}/devops/forgejo/data` and are covered by the full `${APPS_DATA}` filesystem archive — not by the SQL dump.
+- Restoring Forgejo requires both: the MariaDB logical dump **and** the repository filesystem. See [BACKUP-RESTORE](../runbooks/BACKUP-RESTORE.md) for the restore validation steps.
 
 ## Forgejo Actions runner
 
