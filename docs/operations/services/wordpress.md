@@ -10,7 +10,7 @@ WordPress is the default web application, defined by the `webappwpress` service 
 
 [Confluence](confluence.md) is preserved as an optional, stopped-by-default rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
 
-> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. The nginx discovery exception, the pinned Keystone OIDC plugin, and the WordPress hardening baseline are in place, but Forgejo and oCIS are **not** yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired. Owner interactive validation is **PENDING** — see [ADR-012 Owner Validation Checklist](../../runbooks/ADR-012-OWNER-VALIDATION.md).
+> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. The nginx discovery exception, the pinned Keystone OIDC plugin, and the WordPress hardening baseline are in place, but Forgejo and oCIS are **not** yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired. Owner interactive validation is **PENDING** — see [ADR-012 Owner Validation Checklist](../runbooks/ADR-012-OWNER-VALIDATION.md).
 
 ## Service details
 
@@ -142,4 +142,4 @@ docker compose logs -f webappwpress
 - [Confluence](confluence.md) — optional rollback homepage (stopped by default)
 - [MariaDB](mariadb.md) — database backend
 - [Traefik](traefik.md) — edge routing and TLS
-- [Root README — Homepage](../../../README.md#homepage)
+- [Root README — Web Applications](../../../README.md#web-applications)
