@@ -16,21 +16,56 @@ http:
     middlewares:
         secure-headers:
             headers:
-                stsSeconds: 15552000          # HSTS: 180 days
-                stsIncludeSubdomains: true
+                stsSeconds: 15552000          # HSTS: 180 days (no includeSubdomains until all subdomains verified)
+                stsIncludeSubdomains: false
                 contentTypeNosniff: true      # X-Content-Type-Options: nosniff
-                referrerPolicy: same-origin
+                referrerPolicy: strict-origin-when-cross-origin
                 customFrameOptionsValue: SAMEORIGIN
                 browserXssFilter: true
                 customResponseHeaders:
                     Server: ""
                     X-Powered-By: ""
+                permissionsPolicy: "accelerometer=(), autoplay=(), camera=(), cross-origin-isolated=(), display-capture=(), document-domain=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
 
         rate-limit:
             rateLimit:
                 average: 20                   # requests per second, per client IP
                 period: 1s
                 burst: 50                     # short spikes above the average
+
+        # Path-specific rate limiters for sensitive endpoints (applied via router labels)
+        # These are independent buckets from the global rate-limit.
+        wp-login-ratelimit:
+            rateLimit:
+                average: 5                    # 5 req/s sustained
+                period: 1s
+                burst: 15                     # brief bursts for normal login
+                sourceCriterion:
+                    ipStrategy: {}            # use effective client IP (respects forwardedHeaders.trustedIPs)
+
+        keystone-token-ratelimit:
+            rateLimit:
+                average: 10                   # token endpoint needs slightly higher
+                period: 1s
+                burst: 20
+                sourceCriterion:
+                    ipStrategy: {}
+
+        dashboard-auth-ratelimit:
+            rateLimit:
+                average: 5                    # Basic Auth challenges
+                period: 1s
+                burst: 10
+                sourceCriterion:
+                    ipStrategy: {}
+
+        grafana-login-ratelimit:
+            rateLimit:
+                average: 5
+                period: 1s
+                burst: 15
+                sourceCriterion:
+                    ipStrategy: {}
 
         # Convenience chain so routers only list one middleware.
         secure-chain:

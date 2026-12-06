@@ -169,6 +169,19 @@ def main():
     middlewares["dashboard-whitelist"] = whitelist
     middlewares["dashboard-auth"] = basicauth
 
+    # Optional: WordPress admin path IP restriction (DISABLED BY DEFAULT).
+    # The middleware is defined here (not in the tracked middlewares-security.yml)
+    # so it is only present when TRUSTED_IP is non-empty and never carries an
+    # empty sourceRange — Traefik refuses to build an ipAllowList with an empty
+    # sourceRange. To enable, attach "wp-admin-allowlist@file" to the WordPress
+    # router's middleware chain AND restrict the rule to /wp-admin/ only.
+    # Do NOT enable without validating it does not break:
+    #   - /wp-admin/admin-ajax.php (frontend AJAX)
+    #   - /wp-json/ (REST API used by BuddyBoss/blocks)
+    #   - Keystone OIDC login flow (/wp-login.php redirect)
+    if trusted:
+        middlewares["wp-admin-allowlist"] = whitelist
+
     # Original Traefik admin and mail admin (traefik, email)
     if trusted:
         routers["dashboard"] = {
@@ -176,7 +189,8 @@ def main():
             "entryPoints": entry,
             "service": "api@internal",
             "priority": 300,
-            "middlewares": [mid_secure, "dashboard-whitelist", "dashboard-auth"],
+            "middlewares": [mid_secure, "dashboard-whitelist", "dashboard-auth",
+                            "dashboard-auth-ratelimit@file"],
             "tls": tls,
         }
         if enable_mailsv:
@@ -186,7 +200,8 @@ def main():
                 "entryPoints": entry,
                 "service": "mailsvstalwart@docker",
                 "priority": 300,
-                "middlewares": [mid_secure, "mailsvstalwart-whitelist"],
+                "middlewares": [mid_secure, "mailsvstalwart-whitelist",
+                                "dashboard-auth-ratelimit@file"],
                 "tls": tls,
             }
         if enable_mailsv:
@@ -196,12 +211,15 @@ def main():
               file=sys.stderr)
 
     # Original dashboard-untrusted and mail-untrusted
+    untrusted_middlewares = [mid_secure, "dashboard-login-redirect"]
+    if trusted:
+        untrusted_middlewares.append("dashboard-auth-ratelimit@file")
     routers["dashboard-untrusted"] = {
         "rule": f"Host(`{env['TRAEFIK_DOMAIN']}`)",
         "entryPoints": entry,
         "service": "api@internal",
         "priority": 100,
-        "middlewares": [mid_secure, "dashboard-login-redirect"],
+        "middlewares": untrusted_middlewares,
         "tls": tls,
     }
     middlewares["grafana-allowlist"] = {"ipAllowList": {"sourceRange": trusted}}
