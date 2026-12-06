@@ -18,6 +18,12 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        stop_grace_period: 60s
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/infra/mariadb:/var/lib/mysql
 
@@ -39,6 +45,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         shm_size: 128mb
         volumes:
             - ${APPS_DATA}/infra/postgresql:/var/lib/postgresql/data
@@ -127,6 +138,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         shm_size: 512mb
         volumes:
             - ${APPS_DATA}/infra/authentik/media:/data
@@ -170,6 +186,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         shm_size: 512mb
         user: root
         volumes:

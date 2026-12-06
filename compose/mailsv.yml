@@ -68,6 +68,11 @@ services:
             # - "4190:4190"   # ManageSieve;
             # - "8080:8080"   # Web management
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/mailsv/stalwart:/var/lib/stalwart
             - ${APPS_DATA}/shared/certs:/letsencrypt:ro
@@ -151,6 +156,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/mailsv/bulwark/settings:/data/settings
             - ${APPS_DATA}/mailsv/bulwark/admin:/data/admin

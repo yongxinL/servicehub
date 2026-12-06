@@ -20,6 +20,11 @@ services:
         ports:
             - "127.0.0.1:8428:8428" # HTTP API - host-side checks only; Alloy uses the internal Docker network
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/victoriametrics:/storage
 
@@ -37,6 +42,11 @@ services:
         ports:
             - "127.0.0.1:9428:9428" # HTTP API - host-side checks only; Alloy uses the internal Docker network
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/victorialogs:/vlogs
 
@@ -114,6 +124,11 @@ services:
             - subnet
         privileged: true
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ../shared/grafana/geoip/GeoLite2-City.mmdb:/geoip/GeoLite2-City.mmdb:ro # GeoLite2 City database for GeoIP enrichment
             - ../shared/grafana/alloy:/etc/alloy:ro # Alloy config files
@@ -161,6 +176,7 @@ services:
             retries: 5
             start_period: 30s
         image: obsvcegrafana:latest
+        stop_grace_period: 60s
         labels:
             - "traefik.enable=true"
             - "traefik.http.routers.obsvcegrafana.entrypoints=websecure"
@@ -183,6 +199,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/grafana:/var/lib/grafana
             - ../shared/grafana/provisioning:/etc/grafana/provisioning:ro

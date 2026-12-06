@@ -70,6 +70,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/devops/forgejo/data:/data
 
@@ -105,6 +110,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             # Version-controlled runtime configuration.
             - ../shared/forgejo/actions/config.yml:/etc/forgejo-runner/config.yml:ro
@@ -137,6 +147,11 @@ services:
         ports:
             - 32399:32399
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             # Keys live outside the home so a fresh/recreated home still authenticates
             - ~/.ssh/authorized_keys:/mnt/authorized_keys:ro

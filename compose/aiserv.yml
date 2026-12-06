@@ -44,6 +44,11 @@ services:
         ports:
             - "12320:12320"    # Hermes workspace
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${HERMES_DATA_00:-${APPS_DATA}/aiserv/hermes/00}:/opt/data
         labels:
@@ -92,6 +97,11 @@ services:
         ports:
             - 12380:12380
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/aiserv/litellm:/opt/litellm   # place config.yaml here to override default
 
@@ -119,6 +129,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         ports:
             - 12386:12386
         ulimits:
@@ -160,5 +175,10 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/aiserv/openwebui:/app/backend/data

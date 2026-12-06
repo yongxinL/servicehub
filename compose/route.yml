@@ -78,6 +78,12 @@ services:
             - 443:443
         privileged: true
         restart: unless-stopped
+        stop_grace_period: 60s
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock:ro
             - ../shared/traefik/advanced:/traefik/config/advanced:ro
@@ -114,5 +120,10 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/route/niner:/app/data
