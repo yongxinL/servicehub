@@ -17,6 +17,8 @@
 | Data persistence | `${APPS_DATA}/infra/mariadb` |
 | Health check | `healthcheck.sh --connect --innodb_initialized` every 10 s |
 | Init script | [`create-multiple-databases.sh`](../../../shared/mariadb/create-multiple-databases.sh) |
+| Container boundary | No host port, no Docker socket, no privileged, no host PID/network, no cap_add, restart unless-stopped, stop_grace_period 60s |
+| Docker log rotation | `json-file` 10 MB × 5 files (compose logging block) |
 
 ## Configuration
 

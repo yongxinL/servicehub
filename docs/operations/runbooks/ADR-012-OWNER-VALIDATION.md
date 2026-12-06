@@ -136,9 +136,27 @@ This is **not** validated email ownership. It is a plugin behaviour the owner mu
 | HTTPS mandatory | Traefik terminates TLS |
 | PHP execution in uploads blocked | nginx `deny all` on `/wp-content/uploads/.*\.php$` |
 | Dotfiles remain blocked | nginx `location ~ /\.` denies all other dot-prefixed paths |
+| XML-RPC blocked | nginx `location = /xmlrpc.php { deny all; }` |
 | WordPress uses existing MariaDB admin account | `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` from runtime `.env` |
 | Health check validates PHP + MariaDB + WP schema | `php /usr/local/bin/healthcheck.php` |
 | WordPress egress supports update endpoints | `internet` policy allows `api.wordpress.org`, `downloads.wordpress.org` |
+
+### Web-Access Hardening (this task)
+
+| Control | Status |
+|---------|--------|
+| WordPress/Keystone public access (no IP allowlist, no Basic Auth) | Intact — owner decision; verified by `scripts/keystone-check.sh` |
+| WordPress login rate limit | Traefik `wp-login-ratelimit` 5/s burst 15 on `/wp-login.php*` |
+| Keystone token endpoint rate limit | Traefik `keystone-token-ratelimit` 10/s burst 20 on `/oauth/token` |
+| Grafana login rate limit | Traefik `grafana-login-ratelimit` 5/s burst 15 on `/login` (behind `grafana-allowlist`) |
+| Traefik dashboard auth rate limit | Traefik `dashboard-auth-ratelimit` 5/s burst 10 (behind IP allowlist + Basic Auth) |
+| Grafana strong password policy | `GF_AUTH_BASIC_PASSWORD_POLICY=true` (min 12 chars, upper/lower/number/special for new/changed) |
+| Security headers (Traefik `secure-headers`) | HSTS 180d, nosniff, strict-origin-when-cross-origin, SAMEORIGIN, restrictive Permissions-Policy; no `includeSubDomains` |
+| CSP | Deferred — no report collector |
+| WordPress admin IP restriction | Pattern exists (`wp-admin-allowlist`), **disabled by default**; do not enable without testing |
+| Docker log rotation | All services: `json-file` 10 MB × 5 files |
+| Container grace period | WordPress, Grafana, Traefik, MariaDB: `stop_grace_period: 60s` |
+| Request size limit | Keystone token endpoint: 64 KB at nginx; WordPress login inherits global 768 MB |
 
 ### Security Suite Status
 
