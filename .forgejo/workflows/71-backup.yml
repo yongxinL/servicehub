@@ -259,9 +259,9 @@ jobs:
             echo "Excluding from the archive: $BACKUP_EXCLUDE"
           fi
 
-          # PostgreSQL runs inside the remote infrapgsql container, so the
-          # runner only needs the SSH client and jq.
-          for command in ssh jq; do
+          # PostgreSQL and MariaDB run inside remote containers, so the
+          # runner needs the SSH client, jq, and mariadb-client for mysql dump.
+          for command in ssh jq mariadb-dump; do
             command -v "$command" >/dev/null 2>&1 || fail "required command '$command' not found"
           done
           if [ "$ENABLE_HOME" = 1 ] || [ "$ENABLE_GDRIVE" = 1 ]; then
@@ -356,34 +356,58 @@ jobs:
           if [ \"\$RUN_DB_NOW\" = 1 ]; then
             DB_ADMIN_USER=\$(grep -E '^DB_ADMIN_USER=' .env 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '\"')
             [ -n \"\$DB_ADMIN_USER\" ] || DB_ADMIN_USER=postgres
-
-            DB_LIST=\$(\$COMPOSE exec -T infrapgsql psql -U \"\$DB_ADMIN_USER\" -d postgres -Atc \"SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname\")
-            [ -n \"\$DB_LIST\" ] || { echo 'Error: no non-template databases found' >&2; exit 1; }
+            DB_ADMIN_PASSWORD=\$(grep -E '^DB_ADMIN_PASSWORD=' .env 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '\"')
 
             DB_STAGE=\$(mktemp -d)
 
-            for db in \$DB_LIST; do
-              case \"\$db\" in
-                *[!A-Za-z0-9_]*) echo \"Error: unexpected database name '\$db'\" >&2; exit 1 ;;
-              esac
-              NAME=\"\$DOMAIN_NAME-dbBK-\$db-\$STAMP.dump\"
-              TMP=\$(mktemp)
-              echo \"Dumping database \$db -> stage:\$NAME\"
-              \$COMPOSE exec -T infrapgsql pg_dump -U \"\$DB_ADMIN_USER\" -Fc \"\$db\" > \"\$TMP\"
-              [ -s \"\$TMP\" ] || { rm -f \"\$TMP\"; echo \"Error: dump of \$db is empty\" >&2; exit 1; }
-              install -m 600 \"\$TMP\" \"\$DB_STAGE/\$NAME\"
-              rm -f \"\$TMP\"
-              TMP=
-            done
+            # --- PostgreSQL logical dumps (skip silently when infrapgsql is absent) ---
+            if \$COMPOSE exec -T infrapgsql psql -U \"\$DB_ADMIN_USER\" -d postgres -c 'SELECT 1' >/dev/null 2>&1; then
+              DB_LIST=\$(\$COMPOSE exec -T infrapgsql psql -U \"\$DB_ADMIN_USER\" -d postgres -Atc \"SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname\")
+              if [ -n \"\$DB_LIST\" ]; then
+                for db in \$DB_LIST; do
+                  case \"\$db\" in
+                    *[!A-Za-z0-9_]*) echo \"Error: unexpected database name '\$db'\" >&2; exit 1 ;;
+                  esac
+                  NAME=\"\$DOMAIN_NAME-dbBK-pgsql-\$db-\$STAMP.dump\"
+                  TMP=\$(mktemp)
+                  echo \"Dumping PostgreSQL database \$db -> stage:\$NAME\"
+                  \$COMPOSE exec -T infrapgsql pg_dump -U \"\$DB_ADMIN_USER\" -Fc \"\$db\" > \"\$TMP\"
+                  [ -s \"\$TMP\" ] || { rm -f \"\$TMP\"; echo \"Error: dump of \$db is empty\" >&2; exit 1; }
+                  install -m 600 \"\$TMP\" \"\$DB_STAGE/\$NAME\"
+                  rm -f \"\$TMP\"
+                  TMP=
+                done
 
-            NAME=\"\$DOMAIN_NAME-dbBK-globals-\$STAMP.sql\"
-            TMP=\$(mktemp)
-            echo \"Dumping role globals -> stage:\$NAME\"
-            \$COMPOSE exec -T infrapgsql pg_dumpall -U \"\$DB_ADMIN_USER\" --globals-only > \"\$TMP\"
-            [ -s \"\$TMP\" ] || { rm -f \"\$TMP\"; echo 'Error: globals dump is empty' >&2; exit 1; }
-            install -m 600 \"\$TMP\" \"\$DB_STAGE/\$NAME\"
-            rm -f \"\$TMP\"
-            TMP=
+                NAME=\"\$DOMAIN_NAME-dbBK-pgsql-globals-\$STAMP.sql\"
+                TMP=\$(mktemp)
+                echo \"Dumping PostgreSQL role globals -> stage:\$NAME\"
+                \$COMPOSE exec -T infrapgsql pg_dumpall -U \"\$DB_ADMIN_USER\" --globals-only > \"\$TMP\"
+                [ -s \"\$TMP\" ] || { rm -f \"\$TMP\"; echo 'Error: globals dump is empty' >&2; exit 1; }
+                install -m 600 \"\$TMP\" \"\$DB_STAGE/\$NAME\"
+                rm -f \"\$TMP\"
+                TMP=
+              fi
+            fi
+
+            # --- MariaDB logical dumps (skip silently when inframariadb is absent) ---
+            if [ -n \"\$DB_ADMIN_PASSWORD\" ] && \$COMPOSE exec -T inframariadb mariadb -u\"\$DB_ADMIN_USER\" -p\"\$DB_ADMIN_PASSWORD\" -e 'SELECT 1' >/dev/null 2>&1; then
+              DB_LIST=\$(\$COMPOSE exec -T inframariadb mariadb -u\"\$DB_ADMIN_USER\" -p\"\$DB_ADMIN_PASSWORD\" -N -e \"SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys') ORDER BY schema_name\" | tr -d '\r')
+              if [ -n \"\$DB_LIST\" ]; then
+                for db in \$DB_LIST; do
+                  case \"\$db\" in
+                    *[!A-Za-z0-9_]*) echo \"Error: unexpected database name '\$db'\" >&2; exit 1 ;;
+                  esac
+                  NAME=\"\$DOMAIN_NAME-dbBK-mariadb-\$db-\$STAMP.sql\"
+                  TMP=\$(mktemp)
+                  echo \"Dumping MariaDB database \$db -> stage:\$NAME\"
+                  \$COMPOSE exec -T inframariadb mariadb-dump -u\"\$DB_ADMIN_USER\" -p\"\$DB_ADMIN_PASSWORD\" --single-transaction --routines --triggers \"\$db\" > \"\$TMP\"
+                  [ -s \"\$TMP\" ] || { rm -f \"\$TMP\"; echo \"Error: dump of \$db is empty\" >&2; exit 1; }
+                  install -m 600 \"\$TMP\" \"\$DB_STAGE/\$NAME\"
+                  rm -f \"\$TMP\"
+                  TMP=
+                done
+              fi
+            fi
 
             ARCHIVE=\"\$DST/\$DOMAIN_NAME-webapps-dbBK-\$STAMP.tar.gz\"
             echo \"Archiving database dumps -> \$ARCHIVE\"

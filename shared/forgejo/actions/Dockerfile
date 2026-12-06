@@ -18,6 +18,7 @@ RUN apk add --no-cache \
     git \
     git-crypt \
     jq \
+    mariadb-client \
     nodejs \
     npm \
     openssh-client \
