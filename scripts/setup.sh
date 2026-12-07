@@ -316,19 +316,6 @@ validate_env() {
     return 0
 }
 
-# Validate the trusted-proxy/allowlist separation.
-# For the direct Internet -> Traefik topology, TRAEFIK_TRUSTED_PROXY_CIDRS
-# must be empty. TRUSTED_IP is used ONLY for admin allowlists.
-validate_proxy_separation() {
-    local env_file="${1:-$ENV_FILE}"
-    local proxy_cidrs
-    proxy_cidrs=$(grep -E '^TRAEFIK_TRUSTED_PROXY_CIDRS=' "$env_file" | cut -d'=' -f2- | tr -d '"')
-    if [ -n "$proxy_cidrs" ] && [ "$proxy_cidrs" != "" ]; then
-        echo "Warning: TRAEFIK_TRUSTED_PROXY_CIDRS is set — verify an upstream HTTP proxy/LB exists in the request path. For direct Internet -> Traefik, this MUST be empty." >&2
-    fi
-    return 0
-}
-
 # Generate the admin rules into a temp file, validate, and install atomically.
 # On failure the live file is left untouched. Sets ADMIN_RULES_RESULT to
 # "changed" or "unchanged"; returns non-zero on generation/validation failure.
@@ -486,9 +473,10 @@ refresh_security() {
     echo "Validating .env..."
     validate_env || return 1
 
-    # Verify TRUSTED_IP (admin allowlist) is not conflated with
-    # TRAEFIK_TRUSTED_PROXY_CIDRS (upstream HTTP proxy trust).
-    validate_proxy_separation || return 1
+    # ServiceHub topology is Internet -> Traefik (no upstream HTTP proxy/LB).
+    # TRUSTED_IP is for admin allowlists only; the client IP is the direct
+    # remote address. scripts/check-traefik-client-ip.sh guards against a
+    # reintroduced trusted-proxy or ipStrategy configuration.
 
     # 2. Load .env for derived paths
     APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
@@ -658,7 +646,16 @@ validate_only() {
         all_ok=false
     fi
 
-    # 5. Required commands
+    # 5. Regression: no stale proxy/ipStrategy config in active files
+    echo -n "Checking for stale proxy/ipStrategy config... "
+    if bash "$SCRIPT_DIR/check-traefik-client-ip.sh" >/dev/null 2>&1; then
+        echo "OK"
+    else
+        echo "FAILED (run scripts/check-traefik-client-ip.sh for detail)"
+        all_ok=false
+    fi
+
+    # 6. Required commands
     echo -n "Checking required commands... "
     local cmds=("docker" "python3" "iptables" "ipset" "sudo")
     local missing=()
@@ -712,7 +709,9 @@ status_summary() {
     if [ -f "$ENV_FILE" ]; then
         echo ".env: loaded"
         local trusted_count=$(grep -E '^TRUSTED_IP=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr ',' '\n' | grep -c .)
-        echo "  TRUSTED_IP entries: $trusted_count"
+        echo "  trusted administrative CIDR entries: $trusted_count"
+        echo "  upstream HTTP proxy: not configured"
+        echo "  client-IP source: direct remote address"
         local baauth=$(grep -E '^TRAEFIK_BAAUTH=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"')
         echo "  TRAEFIK_BAAUTH: $( [ -n "$baauth" ] && echo "configured" || echo "NOT SET" )"
     else

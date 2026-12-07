@@ -205,6 +205,32 @@ def test_summary_redaction():
         check("summary reports entry count", "Trusted CIDR entries: 2" in out)
 
 
+def test_no_ipstrategy_or_sourcecriterion():
+    """Generated config must not contain ipStrategy or sourceCriterion."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": f"{V4_A}, {V4_B}"})
+        out_path = os.path.join(tmp, "out.yml")
+        code, _, err = generate(env_path, out_path)
+        check("generator exits zero", code == 0, err)
+        body = read_output(out_path)
+        check("no ipStrategy in output", "ipStrategy" not in body)
+        check("no sourceCriterion in output", "sourceCriterion" not in body)
+        check("no forwardedHeaders.trustedIPs in output", "forwardedHeaders.trustedIPs" not in body)
+
+
+def test_trusted_ip_only_grafana_and_dashboard():
+    """TRUSTED_IP allowlist applies only to Grafana and Traefik dashboard, not WordPress/Keystone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        check("grafana-allowlist present", "grafana-allowlist" in body)
+        check("dashboard-whitelist present", "dashboard-whitelist" in body)
+        check("no WordPress allowlist", "webappwpress" not in body)
+        check("no Keystone allowlist", "keystone" not in body.lower())
+
+
 def test_check_mode_writes_nothing():
     """--check must not create an output file."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -227,6 +253,8 @@ def main():
     test_deterministic_output()
     test_wordpress_not_allowlisted()
     test_summary_redaction()
+    test_no_ipstrategy_or_sourcecriterion()
+    test_trusted_ip_only_grafana_and_dashboard()
     test_check_mode_writes_nothing()
 
     print()
