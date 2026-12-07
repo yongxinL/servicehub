@@ -150,6 +150,8 @@ This is **not** validated email ownership. It is a plugin behaviour the owner mu
 | Keystone token endpoint rate limit | Traefik `keystone-token-ratelimit` 10/s burst 20 on `/oauth/token` |
 | Grafana login rate limit | Traefik `grafana-login-ratelimit` 5/s burst 15 on `/login` (behind `grafana-allowlist`) |
 | Traefik dashboard auth rate limit | Traefik `dashboard-auth-ratelimit` 5/s burst 10 (behind IP allowlist + Basic Auth) |
+| 9Router API rate limit | Traefik `routeniner-api-ratelimit` 100/min burst 30 on `/v1` (no allowlist, no Basic Auth) |
+| 9Router UI rate limit | Traefik `routeniner-ui-ratelimit` 5/s burst 10 (behind IP allowlist + Basic Auth) |
 | Grafana strong password policy | `GF_AUTH_BASIC_PASSWORD_POLICY=true` (min 12 chars, upper/lower/number/special for new/changed) |
 | Security headers (Traefik `secure-headers`) | HSTS 180d, nosniff, strict-origin-when-cross-origin, SAMEORIGIN, restrictive Permissions-Policy; no `includeSubDomains` |
 | CSP | Deferred — no report collector |

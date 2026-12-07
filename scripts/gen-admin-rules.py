@@ -197,29 +197,34 @@ def main():
     if enable_mailsv:
         middlewares["mailsvstalwart-login-redirect"] = redirect
 
-    # 9Router API router (PathPrefix(/v1) higher priority than dashboard catch-all)
+    # 9Router API router (public /v1 — Bearer API key enforced by
+    # REQUIRE_API_KEY=true in the app; no Traefik allowlist or Basic Auth).
+    # Path match must not catch /v10: Path(/v1) || PathPrefix(/v1/).
     routers["niner-api"] = {
-        "rule": f"Host(`{ROUTE9_DOMAIN}`) && PathPrefix(`/v1`)",
+        "rule": f"Host(`{ROUTE9_DOMAIN}`) && (Path(`/v1`) || PathPrefix(`/v1/`))",
         "entryPoints": entry,
         "service": "routeniner@docker",
-        "priority": 200,  # higher than dashboard catch-all (100)
-        "middlewares": [mid_secure],  # only secure-chain, Bearer auth enforced by REQUIRE_API_KEY
+        "priority": 200,  # higher than UI catch-all (100)
+        "middlewares": [mid_secure, "routeniner-api-ratelimit@file"],
         "tls": tls,
     }
 
-    # 9Router dashboard router (admin surface, IP-restricted)
+    # 9Router UI router (admin surface, IP-restricted + Basic Auth +
+    # 9Router native login on top). Lower priority than the API router.
     routers["niner-dashboard"] = {
         "rule": f"Host(`{ROUTE9_DOMAIN}`)",
         "entryPoints": entry,
         "service": "routeniner@docker",
         "priority": 100,  # lower than /v1 router
-        "middlewares": [mid_secure, "dashboard-whitelist", "dashboard-auth"],
+        "middlewares": [mid_secure, "routeniner-allowlist", "dashboard-auth",
+                        "routeniner-ui-ratelimit@file"],
         "tls": tls,
     }
 
     # Admin trust lists and auth middlewares
     middlewares["dashboard-whitelist"] = whitelist
     middlewares["dashboard-auth"] = basicauth
+    middlewares["routeniner-allowlist"] = whitelist
 
     # Optional: WordPress admin path IP restriction (DISABLED BY DEFAULT).
     # The middleware is defined here (not in the tracked middlewares-security.yml)

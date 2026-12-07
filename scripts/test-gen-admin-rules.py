@@ -231,6 +231,72 @@ def test_trusted_ip_only_grafana_and_dashboard():
         check("no Keystone allowlist", "keystone" not in body.lower())
 
 
+def read_security_middlewares():
+    """The tracked file-provider middleware definitions."""
+    path = os.path.join(ROOT, "shared", "traefik", "advanced", "middlewares-security.yml")
+    with open(path) as handle:
+        return handle.read()
+
+
+def test_niner_api_router():
+    """9Router API router matches /v1 paths without allowlist/Basic Auth, has rate limit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        check("niner-api router present", "niner-api:" in body)
+        api_section = body.split("niner-api:")[1].split("niner-dashboard:")[0] if "niner-api:" in body else ""
+        check("API has secure-chain", "secure-chain" in api_section)
+        check("API has routeniner-api-ratelimit", "routeniner-api-ratelimit@file" in api_section)
+        check("API has NO dashboard-whitelist", "dashboard-whitelist" not in api_section)
+        check("API has NO dashboard-auth", "dashboard-auth" not in api_section)
+        check("API has NO routeniner-allowlist", "routeniner-allowlist" not in api_section)
+        # The rate-limit middleware itself lives in the tracked file provider.
+        sec = read_security_middlewares()
+        check("routeniner-api-ratelimit middleware defined", "routeniner-api-ratelimit:" in sec)
+        api_block = sec.split("routeniner-api-ratelimit:")[1].split("\n\n")[0]
+        check("API rate limit 100/min burst 30",
+              "average: 100" in api_block and "period: 1m" in api_block and "burst: 30" in api_block)
+        check("API rate limit has no sourceCriterion", "sourceCriterion" not in api_block)
+
+
+def test_niner_ui_router():
+    """9Router UI router has allowlist, Basic Auth, UI rate limit, lower priority."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        check("niner-dashboard router present", "niner-dashboard:" in body)
+        ui_section = body.split("niner-dashboard:")[1].split("dashboard:")[0] if "niner-dashboard:" in body else ""
+        check("UI has secure-chain", "secure-chain" in ui_section)
+        check("UI has routeniner-allowlist", "routeniner-allowlist" in ui_section)
+        check("UI has dashboard-auth (Basic Auth)", "dashboard-auth" in ui_section)
+        check("UI has routeniner-ui-ratelimit", "routeniner-ui-ratelimit@file" in ui_section)
+        check("UI has NO api ratelimit", "routeniner-api-ratelimit" not in ui_section)
+        sec = read_security_middlewares()
+        check("routeniner-ui-ratelimit middleware defined", "routeniner-ui-ratelimit:" in sec)
+        ui_block = sec.split("routeniner-ui-ratelimit:")[1].split("\n\n")[0]
+        check("UI rate limit 5/s burst 10",
+              "average: 5" in ui_block and "period: 1s" in ui_block and "burst: 10" in ui_block)
+
+
+def test_niner_v10_not_matched():
+    """/v10 must not match the API router (PathPrefix semantics)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        api_section = body.split("niner-api:")[1].split("niner-dashboard:")[0] if "niner-api:" in body else ""
+        check("API rule uses exact + prefix pattern",
+              'Path(`/v1`) || PathPrefix(`/v1/`)' in api_section)
+        # The bare PathPrefix(`/v1`) form would also match /v10 — it must be gone.
+        check("API rule does not use bare PathPrefix(`/v1`)",
+              "PathPrefix(`/v1`)" not in api_section)
+
+
 def test_check_mode_writes_nothing():
     """--check must not create an output file."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -255,6 +321,9 @@ def main():
     test_summary_redaction()
     test_no_ipstrategy_or_sourcecriterion()
     test_trusted_ip_only_grafana_and_dashboard()
+    test_niner_api_router()
+    test_niner_ui_router()
+    test_niner_v10_not_matched()
     test_check_mode_writes_nothing()
 
     print()

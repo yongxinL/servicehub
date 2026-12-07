@@ -62,6 +62,27 @@ http:
                 period: 1s
                 burst: 15
 
+        # 9Router API rate limit: 100 requests per minute, burst 30
+        # ServiceHub traffic reaches Traefik directly (Internet -> Traefik). No
+        # sourceCriterion/ipStrategy is configured, so rate limiting uses the
+        # request's direct remote address. Clients behind the same NAT share
+        # one IP bucket. If legitimate agentic workloads receive 429 responses,
+        # the documented next candidate is 180/min burst 60 (after evidence).
+        routeniner-api-ratelimit:
+            rateLimit:
+                average: 100                   # requests per minute
+                period: 1m
+                burst: 30                      # burst allowance
+
+        # 9Router UI rate limit: conservative limit for Basic Auth + native login
+        # Applied to the UI catch-all router. If normal page loads are throttled,
+        # consider login-specific throttling instead (requires known login paths).
+        routeniner-ui-ratelimit:
+            rateLimit:
+                average: 5                     # requests per second
+                period: 1s
+                burst: 10
+
         # Convenience chain so routers only list one middleware.
         secure-chain:
             chain:

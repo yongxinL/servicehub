@@ -324,8 +324,10 @@ gen_admin_rules_atomic() {
     local temp_file
     temp_file=$(mktemp "${output_file}.tmp.XXXXXX")
 
-    # Generate to temp file
-    if ! python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_file"; then
+    # Generate to temp file. --output is required: a bare positional argument
+    # is read as the .env path, which would use the empty temp file as input
+    # and write to the live path instead.
+    if ! python3 "$SCRIPT_DIR/gen-admin-rules.py" --output "$temp_file"; then
         rm -f "$temp_file"
         echo "Error: gen-admin-rules.py failed" >&2
         return 1
@@ -612,7 +614,7 @@ validate_only() {
     # 2. Admin rule generation to temp file
     echo -n "Generating admin rules... "
     local temp_rules=$(mktemp /tmp/admin-rules.XXXXXX.yml)
-    if python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_rules" >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/gen-admin-rules.py" --output "$temp_rules" >/dev/null 2>&1; then
         if python3 -c "import yaml; yaml.safe_load(open('$temp_rules'))" 2>/dev/null; then
             echo "OK"
         else
@@ -724,7 +726,7 @@ status_summary() {
         echo "Admin rules: present"
         # Check if current vs generated
         local temp_rules=$(mktemp /tmp/admin-rules.XXXXXX.yml)
-        python3 "$SCRIPT_DIR/gen-admin-rules.py" "$temp_rules" >/dev/null 2>&1
+        python3 "$SCRIPT_DIR/gen-admin-rules.py" --output "$temp_rules" >/dev/null 2>&1
         if cmp -s "$temp_rules" "$ADMIN_ROUTERS_FILE" 2>/dev/null; then
             echo "  current: yes"
         else
@@ -739,11 +741,18 @@ status_summary() {
     echo "Traefik file-provider: watching ${PROJECT_ROOT}/shared/traefik/advanced"
 
     # Service health
-    local services=("routetraefik" "obsvcegrafana" "webappwpress")
+    local services=("routetraefik" "obsvcegrafana" "webappwpress" "routeniner")
     for svc in "${services[@]}"; do
         local status=$(docker compose ps "$svc" --format "{{.Status}}" 2>/dev/null | head -1)
         echo "$svc: ${status:-not running}"
     done
+
+    # 9Router security boundaries
+    echo "9Router UI allowlist: $(grep -q 'routeniner-allowlist' "$ADMIN_ROUTERS_FILE" 2>/dev/null && echo "configured" || echo "NOT SET")"
+    echo "9Router UI Basic Auth: $(grep -q 'dashboard-auth' "$ADMIN_ROUTERS_FILE" 2>/dev/null && echo "configured" || echo "NOT SET")"
+    echo "9Router UI native login: application-managed"
+    echo "9Router /v1 API key: application-managed"
+    echo "9Router /v1 rate limit: 100/min, burst 30"
 
     # Firewall
     echo -n "Firewall: "
