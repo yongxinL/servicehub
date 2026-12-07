@@ -156,7 +156,8 @@ This is **not** validated email ownership. It is a plugin behaviour the owner mu
 | WordPress admin IP restriction | Pattern exists (`wp-admin-allowlist`), **disabled by default**; do not enable without testing |
 | Docker log rotation | All services: `json-file` 10 MB × 5 files |
 | Container grace period | WordPress, Grafana, Traefik, MariaDB: `stop_grace_period: 60s` |
-| Request size limit | Keystone token endpoint: 64 KB at nginx; WordPress login inherits global 768 MB |
+| Request size limit | Keystone token endpoint: 64 KB at nginx; WordPress login inherits global 768 MB (residual risk, documented) |
+| Trusted proxy separation | `TRAEFIK_TRUSTED_PROXY_CIDRS` (empty) for forwarded headers; `TRUSTED_IP` for admin allowlists only |
 
 ### Security Suite Status
 

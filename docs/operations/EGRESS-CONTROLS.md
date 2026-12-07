@@ -49,6 +49,21 @@ Containers are resolved by their Compose service label (`com.docker.compose.serv
 
 Both log prefixes are rate-limited to 20 lines per minute.
 
+## Watcher versus manual reapply (chosen policy)
+
+`scripts/firewall.sh watch` is a long-running process that re-applies policies whenever a listed container's address changes. It is **not installed automatically** by this repository — there is no systemd unit in git and the guard unit (`servicehub-egress-guard`) was never installed on the OCI host (see the incident below). The chosen policy is:
+
+- **If the watch unit is installed and active** (check with `systemctl is-active servicehub-egress-watch`): policies survive container recreations without operator action. `scripts/setup.sh --refresh-security` does not create a second watcher.
+- **If it is not installed** (the current OCI state): egress rules are **keyed to container addresses and go stale after any recreation**. After every container recreation (deploy, recreate, host reboot), the operator MUST run:
+
+  ```bash
+  ./scripts/setup.sh --apply-firewall
+  ```
+
+  `--refresh-security` also reapplies. Forgetting this step is the failure mode behind the 2026-10-06 stale-jump incident below.
+
+Installing the watch unit remains an owner decision (it requires a root-managed systemd unit outside this repository's scope).
+
 ## Time-boxed exception procedure
 
 Temporary outbound access MAY be granted for marketplace app install/upgrade, data migration, or approved maintenance, and SHALL be revoked as soon as the activity completes:

@@ -122,6 +122,10 @@ Verified: no host port published (Traefik routes over the Docker network), no Do
 
 Traefik `secure-headers@file` is the single authoritative header layer for the WordPress route: HSTS (180 days, **no** `includeSubDomains` until every subdomain is verified HTTPS-only), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, and a restrictive `Permissions-Policy` disabling unused capabilities. nginx sets none of these, so no duplication. CSP is **deferred**: no report collector exists, and a report-only policy without a collector is unobservable (see [Traefik security middlewares](traefik.md#security-middlewares)).
 
+### Request-size limits (residual risk)
+
+The WordPress login (`/wp-login.php`) inherits the global nginx `client_max_body_size 768M` limit. This is generous because an exact-match nginx `location = /wp-login.php` block would change how WordPress resolves the route (it is a real file) and risk breaking the Keystone OIDC login flow that depends on the standard WordPress login page. The Keystone token endpoint (`/wenisch-tech/keystone-oidc/oauth/token`) is capped at 64 KB via an exact-match nginx `location` (it never carries a large body). Media uploads, plugin/theme uploads, and admin AJAX all require the 768 MB limit. A path-specific limit for `/wp-login.php` remains deferred — if implemented, it must be tested against the Keystone OIDC login redirect and BuddyBoss frontend flows.
+
 ## Plugin and theme inventory (owner review pending)
 
 Generated from the running instance 2026-12-07; classification is advisory, no plugin was changed:
