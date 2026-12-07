@@ -363,8 +363,13 @@ gen_admin_rules_atomic() {
         cp -p "$output_file" "${output_file}.bak"
     fi
 
-    # Atomic install
-    install -m 0600 "$temp_file" "$output_file"
+    # Atomic install. Mode 0644: the Traefik container reads this file through
+    # the read-only bind mount (shared/traefik/advanced:/traefik/config/advanced)
+    # and runs as root in the official image, but 0644 keeps it readable for
+    # host-side tooling and is consistent with the other files in that
+    # directory. The file contains the Basic Auth hash, but it is git-ignored
+    # and lives outside git.
+    install -m 0644 "$temp_file" "$output_file"
     rm -f "$temp_file"
     ADMIN_RULES_RESULT="changed"
     return 0
@@ -421,15 +426,13 @@ wait_traefik_reload() {
 # returns non-zero if the configuration cannot be activated.
 activate_traefik_rules() {
     local output_file="$1"
+    local since="$2"
     local container
     container=$(traefik_container)
     if [ -z "$container" ]; then
         echo "Error: routetraefik is not running; cannot verify activation" >&2
         return 1
     fi
-
-    local since
-    since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
     if wait_traefik_reload "$container" "$since"; then
         ADMIN_RULES_ACTIVATION="file-provider hot reload"
@@ -498,8 +501,10 @@ refresh_security() {
     APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
     APPS_DATA="${APPS_DATA/#\~/$HOME}"
 
-    # 3. Generate Traefik admin rules atomically
+    # 3. Generate Traefik admin rules atomically.
+    # The log window starts BEFORE the install so the reload message is caught.
     ADMIN_ROUTERS_FILE="${PROJECT_ROOT}/shared/traefik/advanced/admin-routers.yml"
+    reload_since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
     echo "Generating admin rules..."
     gen_admin_rules_atomic "$ADMIN_ROUTERS_FILE"
     if [ $? -ne 0 ]; then
@@ -511,7 +516,7 @@ refresh_security() {
     # Firewall changes are NOT applied until Traefik activation succeeds.
     if [ "$ADMIN_RULES_RESULT" = "changed" ]; then
         echo "Activating admin rules..."
-        activate_traefik_rules "$ADMIN_ROUTERS_FILE"
+        activate_traefik_rules "$ADMIN_ROUTERS_FILE" "$reload_since"
         if [ $? -ne 0 ]; then
             echo "Error: Traefik activation failed; admin rules rolled back" >&2
             return 1
@@ -783,7 +788,9 @@ status_summary() {
     if systemctl is-active --quiet servicehub-egress-watch 2>/dev/null; then
         echo "Watcher: active (servicehub-egress-watch)"
     else
-        echo "Watcher: not configured"
+        echo "Watcher: not configured (see EGRESS-CONTROLS.md — watch unit must be installed for"
+        echo "  automatic reapply on container address changes; otherwise run"
+        echo "  ./scripts/setup.sh --apply-firewall after every container recreation)"
     fi
 }
 
