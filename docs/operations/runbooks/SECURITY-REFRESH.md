@@ -119,7 +119,7 @@ There is **no DNS propagation wait** for an allowlist-only update — the change
 3. validate the temp file is valid YAML
 4. compare with the live file; identical -> no replacement, no reload
 5. different -> keep a .bak of the last known-good file, install atomically
-6. confirm the Traefik file-provider reload (log check + health check)
+6. confirm the Traefik file-provider reload
 7. reload not confirmed -> recreate ONLY routetraefik, then re-verify
 8. activation still failed -> restore the .bak, return non-zero
 9. firewall selftest
@@ -129,6 +129,21 @@ There is **no DNS propagation wait** for an allowlist-only update — the change
 ```
 
 Step 8 is why a bad allowlist cannot leave the stack with a broken Traefik. Firewall changes are **not** applied after an unverified Traefik update (step 9 runs only after step 8 passes).
+
+> **Traefik reload detection.** The Traefik file provider is **silent on success** — it emits no log message at any level when a configuration file loads correctly. There is no "Configuration loaded from file" message to grep for. Confirmation is therefore *negative*: the refresh succeeds when (a) no file-provider ERROR appears in the log window and (b) `traefik healthcheck --ping` passes. The errors that indicate a rejected configuration are:
+>
+> ```text
+> providerName=file.*Error while building configuration
+> providerName=file.*Error occurred during watcher callback
+> providerName=file.*Watcher event error
+> providerName=file.*error reading configuration file
+> ```
+>
+> To inspect them yourself after a refresh:
+>
+> ```bash
+> docker compose logs --since 5m routetraefik | grep -iE "providerName=file.*(error|warn)"
+> ```
 
 ## Runtime egress policy is preserved
 

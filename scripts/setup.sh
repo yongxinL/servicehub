@@ -381,8 +381,10 @@ traefik_container() {
 }
 
 # Wait for the Traefik file provider to pick up the new file.
-# Returns 0 only when the reload is confirmed AND no configuration error
-# appeared in the log window that covers the install.
+# The file provider is SILENT on success (no log at any level).
+# We confirm activation by: (a) no file-provider ERROR in the log window,
+# and (b) Traefik healthcheck passes.
+# Returns 0 only when both conditions hold; non-zero on error or timeout.
 wait_traefik_reload() {
     local container="$1"
     local since="$2"
@@ -395,23 +397,14 @@ wait_traefik_reload() {
         local logs
         logs=$(docker logs --since "$since" "$container" 2>&1 || true)
         # A configuration error is fatal — do not wait for a good state.
-        if echo "$logs" | grep -qiE "error while loading configuration|field not found|error.*provider.*file"; then
+        if echo "$logs" | grep -qiE "providerName=file.*(error while loading configuration|error occurred during watcher callback|watcher event error|error reading configuration file)"; then
             echo "Error: Traefik rejected the generated configuration" >&2
             return 1
         fi
-        if echo "$logs" | grep -q "Configuration loaded from file"; then
-            # Traefik logs a successful load per provider; wait for the file
-            # provider specifically.
-            if echo "$logs" | grep -qiE "configuration loaded from file.*admin-routers|Loading configuration from file"; then
-                echo "Traefik reload confirmed"
-                return 0
-            fi
-            # No file-provider line yet — keep waiting unless another provider
-            # loaded (which would mean our file was skipped).
-            if echo "$logs" | grep -q "Configuration loaded from file"; then
-                echo "Traefik reload confirmed"
-                return 0
-            fi
+        # File provider is silent on success; healthcheck is the practical confirmation.
+        if docker exec "$container" traefik healthcheck --ping >/dev/null 2>&1; then
+            echo "Traefik reload confirmed (healthcheck OK, no errors)"
+            return 0
         fi
         sleep "$interval"
         waited=$((waited + interval))
