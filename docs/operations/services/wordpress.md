@@ -97,7 +97,7 @@ Protection of these routes is layered at the application: WordPress authenticati
 
 ### Path-specific rate limits
 
-Sensitive paths carry steeper Traefik rate limits than the global `secure-chain` (20 req/s, burst 50). The limiters are per client IP (Traefik remote address — direct connections only; `forwardedHeaders.trustedIPs` is `TRUSTED_IP`, so spoofed `X-Forwarded-For` from untrusted clients is ignored).
+Sensitive paths carry steeper Traefik rate limits than the global `secure-chain` (20 req/s, burst 50). The limiters are per client IP (Traefik remote address — ServiceHub topology is Internet -> Traefik with no upstream proxy, so spoofed `X-Forwarded-For` from any client is ignored).
 
 | Path | Router | Limit (average / burst per client IP) |
 |---|---|---|

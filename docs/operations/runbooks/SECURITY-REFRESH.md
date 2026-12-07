@@ -49,18 +49,13 @@ ServiceHub has two independent security control planes. Do not conflate them.
 
 `firewall.sh` is **not** a replacement for Traefik allowlists, and Traefik allowlists are **not** a replacement for egress policy. WordPress needs `firewall.sh` even though it has no inbound IP allowlist.
 
-## Trusted client CIDRs versus trusted proxy CIDRs
+## Client-IP and admin allowlist separation
 
-Two distinct variables, deliberately not shared:
+ServiceHub topology is **Internet -> Traefik** with no upstream HTTP proxy/LB. Traefik uses the **direct remote address** as the client IP; no `forwardedHeaders.trustedIPs` is configured and no `X-Forwarded-For` header is honoured. `TRUSTED_IP` gates **only** the Grafana and Traefik-dashboard admin allowlists — it is not a trusted-proxy list.
 
-| Variable | Purpose | Current value |
-|---|---|---|
-| `TRUSTED_IP` | Admin **allowlist** — which client IPs may reach Grafana and the Traefik dashboard | Operator-managed CIDR list |
-| `TRAEFIK_TRUSTED_PROXY_CIDRS` | `forwardedHeaders.trustedIPs` — which upstreams may set `X-Forwarded-For` | **Empty** (direct Internet → Traefik) |
+This preserves ADR-010 `traffic_origin` classification (`self`/`internal`/`external`) and the Alloy GeoIP enrichment, which both key off Traefik's `ClientHost`.
 
-With `TRAEFIK_TRUSTED_PROXY_CIDRS` empty, Traefik ignores any client-supplied `X-Forwarded-For` and uses the direct remote address as the client IP. This preserves ADR-010 `traffic_origin` classification (`self`/`internal`/`external`) and the Alloy GeoIP enrichment, which both key off Traefik's `ClientHost`.
-
-Set `TRAEFIK_TRUSTED_PROXY_CIDRS` **only** after a real upstream HTTP reverse proxy or load balancer is verified in the request path. Changing it requires a `routetraefik` recreate (it is a static entrypoint flag, not file-provider config).
+**If a real upstream HTTP proxy or load balancer is introduced later**, it requires a new reviewed architecture/configuration change — a new `forwardedHeaders.trustedIPs` static entrypoint flag plus an explicit `ipStrategy` — and a repeat of the ADR-010 client-IP and `traffic_origin` validation. Do not reintroduce a dormant variable.
 
 ## The setup command interface
 

@@ -87,7 +87,7 @@ This diagram is an architectural summary, not a complete dependency graph. Exact
 - **Privileged boundary:** Traefik, Authentik's worker, and Alloy have Docker socket access; Alloy is privileged and mounts host filesystem paths.
 - **Administrative endpoint boundary:** the Traefik dashboard and mail admin paths accept only trusted IP ranges plus HTTP basic auth; the Traefik dashboard uses basic authentication and an IP allowlist. Grafana login is rate-limited at Traefik; WordPress login and the Keystone OIDC token endpoint carry path-specific rate limits (see [Traefik security middlewares](../operations/services/traefik.md#security-middlewares)).
 
-**Trusted client CIDRs versus trusted proxy CIDRs.** `TRUSTED_IP` gates the admin allowlists only (Grafana, Traefik dashboard). `TRAEFIK_TRUSTED_PROXY_CIDRS` (empty on the current direct Internet → Traefik topology) controls `forwardedHeaders.trustedIPs`, so no client-supplied `X-Forwarded-For` is honoured and Traefik uses the direct remote address as the client IP. The two are deliberately not the same variable. See [SECURITY-REFRESH](../operations/runbooks/SECURITY-REFRESH.md).
+**Client-IP and admin allowlist separation.** ServiceHub topology is **Internet -> Traefik** with no upstream HTTP proxy/LB. Traefik uses the **direct remote address** as the client IP; no `forwardedHeaders.trustedIPs` is configured and no `X-Forwarded-For` header is honoured. `TRUSTED_IP` gates **only** the Grafana and Traefik-dashboard admin allowlists — it is not a trusted-proxy list. See [SECURITY-REFRESH](../operations/runbooks/SECURITY-REFRESH.md).
 
 ## Observability Architecture
 
