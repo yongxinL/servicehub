@@ -20,9 +20,13 @@ services:
             - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
             - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
             - "--entrypoints.web.http.redirections.entryPoint.priority=100"
-            # Set the IPs or CIDR for where Treafik trusts the forwarded headers
-            - "--entryPoints.web.forwardedHeaders.trustedIPs=${TRUSTED_IP}"
-            - "--entryPoints.websecure.forwardedHeaders.trustedIPs=${TRUSTED_IP}"
+            # Set the IPs or CIDR for where Traefik trusts the forwarded headers.
+            # TRUSTED_IP is for admin allowlists (Grafana, Traefik dashboard).
+            # TRAEFIK_TRUSTED_PROXY_CIDRS is for upstream HTTP proxies/LBs.
+            # If no upstream proxy exists, leave TRAEFIK_TRUSTED_PROXY_CIDRS empty
+            # and Traefik will use the direct remote address (ADR-010 client-IP).
+            - "--entryPoints.web.forwardedHeaders.trustedIPs=${TRAEFIK_TRUSTED_PROXY_CIDRS:-}"
+            - "--entryPoints.websecure.forwardedHeaders.trustedIPs=${TRAEFIK_TRUSTED_PROXY_CIDRS:-}"
             # Allow long file transfers and encoded WebDAV path characters for oCIS.
             - "--entryPoints.websecure.transport.respondingTimeouts.readTimeout=12h"
             - "--entryPoints.websecure.transport.respondingTimeouts.writeTimeout=12h"

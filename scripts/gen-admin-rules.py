@@ -21,24 +21,54 @@ OUT = os.path.join(ROOT, "shared", "traefik", "advanced", "admin-routers.yml")
 
 
 def load(path):
+    """Parse a .env file the way Docker Compose does.
+
+    Compose rules implemented here:
+      - blank lines and whole-line comments are ignored
+      - an optional "export " prefix is accepted
+      - a single-quoted or double-quoted value is literal (no inline comment
+        stripping, no variable expansion beyond the explicit expand() pass)
+      - an unquoted value ends at an inline comment that is preceded by
+        whitespace, so "a#b" stays "a#b" but "a #b" becomes "a"
+      - CRLF line endings are tolerated
+      - a repeated key takes the last value (Compose behaviour)
+      - a line without "=" is ignored (Compose would error; we tolerate it so
+        a malformed line cannot silently change the generated output)
+    """
     values = {}
     if not os.path.exists(path):
         return values
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, val = line.partition("=")
-            val = val.strip()
-            # Double-quoted .env values get shell-style unescaping; legacy
-            # values may carry backslash-escaped dollars from the old
-            # compose-label days (TRAEFIK_BAAUTH="admin:\$apr1$...").
-            if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
-                val = val[1:-1].replace('\\"', '"').replace("\\$", "$")
-            else:
-                val = val.strip('"')
-            values[key.strip()] = val
+    with open(path, newline="") as f:
+        raw = f.read()
+    # Normalise CRLF and lone CR to LF before splitting.
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    for line in raw.split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        if "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        if not key:
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            quote = val[0]
+            val = val[1:-1]
+            if quote == '"':
+                # Double-quoted values get shell-style unescaping; legacy
+                # values may carry backslash-escaped dollars from the old
+                # compose-label days (TRAEFIK_BAAUTH="admin:\$apr1$...").
+                val = val.replace('\\"', '"').replace("\\$", "$")
+        else:
+            # Unquoted: an inline comment must be preceded by whitespace.
+            stripped = val.split(" #", 1)
+            val = stripped[0].rstrip()
+            val = val.strip('"')
+        values[key] = val
     return values
 
 
@@ -108,7 +138,19 @@ def main():
                 "CERTRESOLVER", "TRAEFIK_BAAUTH", "ROUTE9_DOMAIN"):
         env[key] = expand(env.get(key, ""), env)
 
-    trusted = [r.strip() for r in env["TRUSTED_IP"].split(",") if r.strip()]
+    # Validate CIDR format before using in allowlists (mirrors setup.sh validator).
+    def _is_valid_cidr(cidr):
+        import re
+        return bool(re.match(r'^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$', cidr) or
+                    re.match(r'^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}/[0-9]{1,3}$', cidr))
+
+    raw_trusted = [r.strip() for r in env["TRUSTED_IP"].split(",") if r.strip()]
+    invalid = [c for c in raw_trusted if not _is_valid_cidr(c)]
+    if invalid:
+        print(f"Error: invalid CIDR format in TRUSTED_IP: {', '.join(invalid)}",
+              file=sys.stderr)
+        sys.exit(1)
+    trusted = raw_trusted
     clientip = " || ".join(f"ClientIP(`{r}`)" for r in trusted)
 
     enable_mailsv = env.get("ENABLE_MAILSV", "").lower() == "true"

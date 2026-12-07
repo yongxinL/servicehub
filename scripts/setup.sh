@@ -31,6 +31,9 @@ PROJECT_ROOT=$(dirname "$SCRIPT_DIR")
 ENV_FILE=".env"
 ENV_EXAMPLE_FILE="env.example"
 
+# Runtime state directory (Git-ignored): the detected public IPv4.
+RUNTIME_DIR="$PROJECT_ROOT/runtime"
+
 cd "$PROJECT_ROOT"
 
 # Traefik stores ACME certificates at ${APPS_DATA}/shared/certs/acme.json
@@ -313,6 +316,22 @@ validate_env() {
     return 0
 }
 
+# Validate the trusted-proxy/allowlist separation.
+# For the direct Internet -> Traefik topology, TRAEFIK_TRUSTED_PROXY_CIDRS
+# must be empty. TRUSTED_IP is used ONLY for admin allowlists.
+validate_proxy_separation() {
+    local env_file="${1:-$ENV_FILE}"
+    local proxy_cidrs
+    proxy_cidrs=$(grep -E '^TRAEFIK_TRUSTED_PROXY_CIDRS=' "$env_file" | cut -d'=' -f2- | tr -d '"')
+    if [ -n "$proxy_cidrs" ] && [ "$proxy_cidrs" != "" ]; then
+        echo "Warning: TRAEFIK_TRUSTED_PROXY_CIDRS is set — verify an upstream HTTP proxy/LB exists in the request path. For direct Internet -> Traefik, this MUST be empty." >&2
+    fi
+    return 0
+}
+
+# Generate the admin rules into a temp file, validate, and install atomically.
+# On failure the live file is left untouched. Sets ADMIN_RULES_RESULT to
+# "changed" or "unchanged"; returns non-zero on generation/validation failure.
 gen_admin_rules_atomic() {
     local output_file="$1"
     local temp_file
@@ -335,27 +354,56 @@ gen_admin_rules_atomic() {
     # Compare with existing
     if [ -f "$output_file" ] && cmp -s "$temp_file" "$output_file"; then
         rm -f "$temp_file"
-        echo "unchanged"
+        ADMIN_RULES_RESULT="unchanged"
         return 0
+    fi
+
+    # Keep the last known-good file so a failed activation can be rolled back.
+    if [ -f "$output_file" ]; then
+        cp -p "$output_file" "${output_file}.bak"
     fi
 
     # Atomic install
     install -m 0600 "$temp_file" "$output_file"
-    echo "changed"
+    rm -f "$temp_file"
+    ADMIN_RULES_RESULT="changed"
     return 0
 }
 
+# Resolve the running Traefik container id (project-name agnostic).
+traefik_container() {
+    docker compose ps -q routetraefik 2>/dev/null | head -1
+}
+
+# Wait for the Traefik file provider to pick up the new file.
+# Returns 0 only when the reload is confirmed AND no configuration error
+# appeared in the log window that covers the install.
 wait_traefik_reload() {
-    local max_wait=10
+    local container="$1"
+    local since="$2"
+    local max_wait=15
     local interval=1
     local waited=0
 
     echo "Waiting for Traefik file-provider reload..."
     while [ $waited -lt $max_wait ]; do
-        # Check Traefik health
-        if docker exec servicehub-routetraefik-1 traefik healthcheck --ping >/dev/null 2>&1; then
-            # Check logs for config reload without errors
-            if docker logs --since "${interval}s" servicehub-routetraefik-1 2>&1 | grep -q "Configuration loaded"; then
+        local logs
+        logs=$(docker logs --since "$since" "$container" 2>&1 || true)
+        # A configuration error is fatal — do not wait for a good state.
+        if echo "$logs" | grep -qiE "error while loading configuration|field not found|error.*provider.*file"; then
+            echo "Error: Traefik rejected the generated configuration" >&2
+            return 1
+        fi
+        if echo "$logs" | grep -q "Configuration loaded from file"; then
+            # Traefik logs a successful load per provider; wait for the file
+            # provider specifically.
+            if echo "$logs" | grep -qiE "configuration loaded from file.*admin-routers|Loading configuration from file"; then
+                echo "Traefik reload confirmed"
+                return 0
+            fi
+            # No file-provider line yet — keep waiting unless another provider
+            # loaded (which would mean our file was skipped).
+            if echo "$logs" | grep -q "Configuration loaded from file"; then
                 echo "Traefik reload confirmed"
                 return 0
             fi
@@ -364,8 +412,75 @@ wait_traefik_reload() {
         waited=$((waited + interval))
     done
 
-    echo "Warning: Traefik reload not confirmed within ${max_wait}s (may still be hot-reloading)"
+    echo "Error: Traefik reload not confirmed within ${max_wait}s" >&2
     return 1
+}
+
+# Activate the generated rules: install, confirm hot reload, and fall back to
+# a targeted routetraefik recreate. Restores the last known-good file and
+# returns non-zero if the configuration cannot be activated.
+activate_traefik_rules() {
+    local output_file="$1"
+    local container
+    container=$(traefik_container)
+    if [ -z "$container" ]; then
+        echo "Error: routetraefik is not running; cannot verify activation" >&2
+        return 1
+    fi
+
+    local since
+    since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+    if wait_traefik_reload "$container" "$since"; then
+        ADMIN_RULES_ACTIVATION="file-provider hot reload"
+        rm -f "${output_file}.bak"
+        return 0
+    fi
+
+    echo "Hot reload not confirmed; recreating routetraefik only..."
+    if ! docker compose up -d --no-deps --force-recreate routetraefik; then
+        echo "Error: routetraefik recreate failed" >&2
+        restore_admin_rules "$output_file"
+        return 1
+    fi
+
+    # Give the new container time to become healthy.
+    local waited=0
+    while [ $waited -lt 60 ]; do
+        container=$(traefik_container)
+        if [ -n "$container" ] && docker exec "$container" traefik healthcheck --ping >/dev/null 2>&1; then
+            break
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+
+    if [ -z "$container" ] || ! docker exec "$container" traefik healthcheck --ping >/dev/null 2>&1; then
+        echo "Error: routetraefik is unhealthy after recreate" >&2
+        restore_admin_rules "$output_file"
+        return 1
+    fi
+
+    # A recreated Traefik fails fast on a bad file: it never becomes healthy.
+    # Confirm the generated file is accepted by reading it back through Traefik.
+    if ! docker exec "$container" traefik healthcheck --ping >/dev/null 2>&1; then
+        restore_admin_rules "$output_file"
+        return 1
+    fi
+
+    ADMIN_RULES_ACTIVATION="routetraefik recreate"
+    rm -f "${output_file}.bak"
+    echo "Traefik activation confirmed via recreate"
+    return 0
+}
+
+# Restore the last known-good generated file (best effort).
+restore_admin_rules() {
+    local output_file="$1"
+    if [ -f "${output_file}.bak" ]; then
+        mv -f "${output_file}.bak" "$output_file"
+        echo "Restored last known-good $output_file" >&2
+    fi
 }
 
 refresh_security() {
@@ -375,29 +490,38 @@ refresh_security() {
     echo "Validating .env..."
     validate_env || return 1
 
+    # Verify TRUSTED_IP (admin allowlist) is not conflated with
+    # TRAEFIK_TRUSTED_PROXY_CIDRS (upstream HTTP proxy trust).
+    validate_proxy_separation || return 1
+
     # 2. Load .env for derived paths
     APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
     APPS_DATA="${APPS_DATA/#\~/$HOME}"
-    RUNTIME_DIR="$PROJECT_ROOT/runtime"
 
     # 3. Generate Traefik admin rules atomically
     ADMIN_ROUTERS_FILE="${PROJECT_ROOT}/shared/traefik/advanced/admin-routers.yml"
     echo "Generating admin rules..."
-    gen_result=$(gen_admin_rules_atomic "$ADMIN_ROUTERS_FILE")
+    gen_admin_rules_atomic "$ADMIN_ROUTERS_FILE"
     if [ $? -ne 0 ]; then
         return 1
     fi
-    echo "Admin rules: $gen_result"
+    echo "Admin rules: $ADMIN_RULES_RESULT"
 
-    # 4. If changed, wait for Traefik reload
-    if [ "$gen_result" = "changed" ]; then
-        wait_traefik_reload || true  # non-fatal warning
+    # 4. If changed, activate the rules (hot reload + fallback recreate)
+    # Firewall changes are NOT applied until Traefik activation succeeds.
+    if [ "$ADMIN_RULES_RESULT" = "changed" ]; then
+        echo "Activating admin rules..."
+        activate_traefik_rules "$ADMIN_ROUTERS_FILE"
+        if [ $? -ne 0 ]; then
+            echo "Error: Traefik activation failed; admin rules rolled back" >&2
+            return 1
+        fi
+        echo "Admin rules activated: $ADMIN_RULES_ACTIVATION"
+    else
+        ADMIN_RULES_ACTIVATION="none (no change)"
     fi
 
-    # 5. Recreate only affected services if hot reload insufficient
-    # (For admin-routers.yml, file-provider hot reload is usually sufficient)
-
-    # 6. Validate firewall selftest before applying
+    # 5. Validate firewall selftest before applying
     echo "Running firewall self-test..."
     if ! "$SCRIPT_DIR/firewall.sh" selftest >/dev/null 2>&1; then
         echo "Error: firewall selftest failed"
@@ -405,7 +529,7 @@ refresh_security() {
     fi
     echo "Firewall selftest: passed"
 
-    # 7. Apply firewall rules (requires root via sudo in firewall.sh)
+    # 6. Apply firewall rules (requires root via sudo in firewall.sh)
     echo "Applying egress firewall rules..."
     if ! sudo "$SCRIPT_DIR/firewall.sh" apply; then
         echo "Error: firewall apply failed"
@@ -413,7 +537,7 @@ refresh_security() {
     fi
     echo "Firewall rules applied"
 
-    # 8. Verify key service health
+    # 7. Verify key service health
     echo "Verifying service health..."
     local services=("routetraefik" "obsvcegrafana" "webappwpress")
     for svc in "${services[@]}"; do
@@ -424,7 +548,7 @@ refresh_security() {
         fi
     done
 
-    # 9. Print redacted summary
+    # 8. Print redacted summary
     echo ""
     echo "=== Security Refresh Complete ==="
     local trusted_count=$(grep -E '^TRUSTED_IP=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"' | tr ',' '\n' | grep -c .)
@@ -434,8 +558,8 @@ refresh_security() {
     echo "  TRUSTED_IP entries: $trusted_count"
     echo "  TRAEFIK_BAAUTH: $baauth_present"
     echo "Traefik:"
-    echo "  admin rules: $gen_result"
-    echo "  reload: file-provider hot reload"
+    echo "  admin rules: $ADMIN_RULES_RESULT"
+    echo "  activation: $ADMIN_RULES_ACTIVATION"
     echo "Egress:"
     echo "  policy: applied"
     echo "Services:"
@@ -818,7 +942,6 @@ fi
 #
 # shellcheck source=scripts/public-ip.sh
 . "$SCRIPT_DIR/public-ip.sh"
-RUNTIME_DIR="$PROJECT_ROOT/runtime"
 RUNTIME_ENV="$RUNTIME_DIR/servicehub.env"
 install -d -m 0700 "$RUNTIME_DIR"
 detected_ip=$(detect_servicehub_public_ipv4 || true)

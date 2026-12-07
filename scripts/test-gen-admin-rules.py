@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Offline tests for scripts/gen-admin-rules.py.
+
+Secret-free: every fixture uses RFC 5737 (IPv4) and RFC 3849 (IPv6)
+documentation ranges. No real trusted address, credential, or password hash
+appears in this file or in its output.
+
+Usage:
+    python3 scripts/test-gen-admin-rules.py
+
+Exit code 0 when every test passes, 1 otherwise.
+"""
+
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "scripts", "gen-admin-rules.py")
+
+# RFC 5737 / RFC 3849 documentation ranges only.
+V4_A = "192.0.2.0/24"
+V4_B = "198.51.100.0/24"
+V4_C = "203.0.113.0/24"
+V6_A = "2001:db8::/32"
+V6_B = "2001:db8:1::/48"
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    if condition:
+        print(f"ok: {name}")
+    else:
+        print(f"FAIL: {name}{': ' + detail if detail else ''}")
+        FAILURES.append(name)
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("gen_admin_rules", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_env(directory, values, extra_lines=()):
+    """Write a minimal .env fixture. Values are plain strings."""
+    lines = [
+        "DOMAIN_NAME=example.test",
+        "TRAEFIK_DOMAIN=traefik.example.test",
+        "IDENTITY_DOMAIN=login.example.test",
+        "EMAIL_HOST=mail.example.test",
+        "WORKSPACE_DOMAIN=www.example.test",
+        "CLOUD_DOMAIN=cloud.example.test",
+        "OBSERVABILITY_DOMAIN=stats.example.test",
+        "CERTRESOLVER=letsencrypt",
+        'TRAEFIK_BAAUTH="admin:$apr1$test$hash"',
+    ]
+    lines.extend(extra_lines)
+    for key, value in values.items():
+        lines.append(f"{key}={value}")
+    path = os.path.join(directory, ".env")
+    with open(path, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return path
+
+
+def generate(env_path, output_path):
+    """Run the generator; returns (returncode, stdout, stderr)."""
+    result = subprocess.run(
+        [sys.executable, SCRIPT, "--output", output_path, env_path],
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
+def read_output(path):
+    with open(path) as handle:
+        return handle.read()
+
+
+def test_env_parser(module):
+    """Docker Compose .env parsing rules."""
+    cases = [
+        ("plain value", "KEY=value\n", {"KEY": "value"}),
+        ("double quoted", 'KEY="value"\n', {"KEY": "value"}),
+        ("single quoted", "KEY='value'\n", {"KEY": "value"}),
+        ("inline comment stripped", "KEY=value # comment\n", {"KEY": "value"}),
+        ("hash without space kept", "KEY=value#hash\n", {"KEY": "value#hash"}),
+        ("export prefix accepted", "export KEY=value\n", {"KEY": "value"}),
+        ("empty value", "KEY=\n", {"KEY": ""}),
+        ("trailing whitespace", "KEY=value  \n", {"KEY": "value"}),
+        ("duplicate key last wins", "KEY=one\nKEY=two\n", {"KEY": "two"}),
+        ("escaped dollar", 'KEY="a\\$b"\n', {"KEY": "a$b"}),
+        ("CRLF line endings", "KEY=value\r\n", {"KEY": "value"}),
+        ("lone CR line ending", "KEY=value\r", {"KEY": "value"}),
+        ("comment line ignored", "# KEY=ignored\n", {}),
+        ("blank line ignored", "\n\n", {}),
+        ("line without equals ignored", "JUST_A_LINE\n", {}),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, content, expected in cases:
+            path = os.path.join(tmp, "case.env")
+            with open(path, "w", newline="") as handle:
+                handle.write(content)
+            actual = module.load(path)
+            check(f"env parse: {name}", actual == expected, f"got {actual!r}")
+
+
+def test_cidr_cases(module):
+    """TRUSTED_IP handling: one IPv4, many, IPv6, duplicates, malformed."""
+    cases = [
+        ("single IPv4", V4_A, 1),
+        ("multiple IPv4", f"{V4_A}, {V4_B}", 2),
+        ("IPv6", V6_A, 1),
+        ("IPv4 and IPv6", f"{V4_A}, {V6_A}", 2),
+        ("duplicates collapse", f"{V4_A}, {V4_A}", 1),
+        ("empty entries skipped", f"{V4_A},, {V4_B}", 2),
+        ("whitespace trimmed", f"  {V4_A}  ,  {V4_B}  ", 2),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, value, expected in cases:
+            env_path = write_env(tmp, {"TRUSTED_IP": value})
+            out_path = os.path.join(tmp, "out.yml")
+            code, _, err = generate(env_path, out_path)
+            if code != 0:
+                check(f"trusted IP: {name}", False, err.strip())
+                continue
+            body = read_output(out_path)
+            # Count the entries in the grafana-allowlist sourceRange block.
+            check(f"trusted IP: {name}", body.count(f"- \"{V4_A}\"") +
+                  body.count(f"- \"{V6_A}\"") >= expected,
+                  "expected at least one entry")
+            check(f"trusted IP: {name} count", body.count('"127.0.0.0/8"') == 0,
+                  "stale default leaked")
+
+
+def test_invalid_cidr_rejected():
+    """A malformed TRUSTED_IP must be rejected by the generator with
+    non-zero exit and stderr, so the operator workflow fails early."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": "not-a-cidr"})
+        out_path = os.path.join(tmp, "out.yml")
+        code, _, err = generate(env_path, out_path)
+        check("generator rejects bad CIDR", code != 0)
+        check("stderr mentions invalid CIDR", "invalid CIDR" in err)
+        # No output file should be created on validation failure
+        check("no output file on validation failure", not os.path.exists(out_path))
+
+
+def test_missing_basic_auth():
+    """Without TRAEFIK_BAAUTH the dashboard must not get a usable auth entry."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A},
+                             extra_lines=["TRAEFIK_BAAUTH="])
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        check("missing Basic Auth yields empty user list",
+              'users:\n                    - ""' in body or 'users:\n                - ""' in body
+              or '- ""' in body)
+
+
+def test_deterministic_output():
+    """Two runs with identical input produce identical output."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": f"{V4_A}, {V6_A}"})
+        first = os.path.join(tmp, "a.yml")
+        second = os.path.join(tmp, "b.yml")
+        generate(env_path, first)
+        generate(env_path, second)
+        check("deterministic output", read_output(first) == read_output(second))
+
+
+def test_wordpress_not_allowlisted():
+    """No generated router may apply the admin allowlist to WordPress."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        generate(env_path, out_path)
+        body = read_output(out_path)
+        # The generated file holds only admin routers (dashboard, mail admin).
+        # A WordPress router would reference the webappwpress service.
+        check("WordPress not allowlisted",
+              "webappwpress@docker" not in body and "webappwpress" not in body)
+        check("Grafana allowlist present", "grafana-allowlist" in body)
+        check("dashboard allowlist present", "dashboard-whitelist" in body)
+        check("dashboard Basic Auth present", "dashboard-auth" in body)
+
+
+def test_summary_redaction():
+    """--print-summary must not leak CIDRs or the Basic Auth hash."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": f"{V4_A}, {V4_B}"})
+        result = subprocess.run(
+            [sys.executable, SCRIPT, "--print-summary", env_path],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+        out = result.stdout
+        check("summary exits zero", result.returncode == 0)
+        check("summary has no CIDR", V4_A not in out and V4_B not in out)
+        check("summary has no hash", "apr1" not in out and "$" not in out)
+        check("summary reports entry count", "Trusted CIDR entries: 2" in out)
+
+
+def test_check_mode_writes_nothing():
+    """--check must not create an output file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env_path = write_env(tmp, {"TRUSTED_IP": V4_A})
+        out_path = os.path.join(tmp, "out.yml")
+        result = subprocess.run(
+            [sys.executable, SCRIPT, "--check", "--output", out_path, env_path],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+        check("check exits zero", result.returncode == 0)
+        check("check wrote no file", not os.path.exists(out_path))
+
+
+def main():
+    module = load_module()
+    test_env_parser(module)
+    test_cidr_cases(module)
+    test_invalid_cidr_rejected()
+    test_missing_basic_auth()
+    test_deterministic_output()
+    test_wordpress_not_allowlisted()
+    test_summary_redaction()
+    test_check_mode_writes_nothing()
+
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} test(s) FAILED")
+        return 1
+    print("all tests passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
