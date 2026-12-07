@@ -7,6 +7,9 @@
 #
 # `rate-limit` caps requests per client IP (average/period/burst); it blunts
 # credential-stuffing against every login page at once.
+# ServiceHub traffic reaches Traefik directly (Internet -> Traefik). No
+# sourceCriterion/ipStrategy is configured, so rate limiting uses the
+# request's direct remote address.
 # `secure-headers` sends HSTS and hides implementation details. Do NOT add
 # CSP here — it breaks inline-script apps (Confluence, Open WebUI).
 # Docs: docs/operations/services/traefik.md#security-middlewares
@@ -40,32 +43,24 @@ http:
                 average: 5                    # 5 req/s sustained
                 period: 1s
                 burst: 15                     # brief bursts for normal login
-                sourceCriterion:
-                    ipStrategy: {}            # use effective client IP (respects forwardedHeaders.trustedIPs)
 
         keystone-token-ratelimit:
             rateLimit:
                 average: 10                   # token endpoint needs slightly higher
                 period: 1s
                 burst: 20
-                sourceCriterion:
-                    ipStrategy: {}
 
         dashboard-auth-ratelimit:
             rateLimit:
                 average: 5                    # Basic Auth challenges
                 period: 1s
                 burst: 10
-                sourceCriterion:
-                    ipStrategy: {}
 
         grafana-login-ratelimit:
             rateLimit:
                 average: 5
                 period: 1s
                 burst: 15
-                sourceCriterion:
-                    ipStrategy: {}
 
         # Convenience chain so routers only list one middleware.
         secure-chain:
