@@ -42,3 +42,6 @@ include:
     # Email services (mailsv) remain excluded: OCI blocks outbound port 25 and
     # the mail platform is being relocated away from OCI. AI services (aiserv)
     # remain on local infrastructure. Do not add their telemetry to ADR-010.
+
+    # --> AI services
+    - compose/aiserv.yml

@@ -128,7 +128,7 @@ Container logs are also collected by Grafana Alloy into VictoriaLogs when the ob
 ## Service Dependency Awareness
 
 - Start or verify `routetraefik` before Authentik, Forgejo, Confluence, Open WebUI, Grafana, and Stalwart as declared in Compose.
-- Verify `infrapgsql` before Authentik, Forgejo, LiteLLM, Confluence, and Stalwart.
+- Verify `infrapgsql` before Authentik, Forgejo, 9Router, Confluence, and Stalwart.
 - Complete one-shot initialisers before their dependent services.
 - Keep `devopsrunner` with `devopsforgejo`; remote workflows depend on both.
 - Traefik discovers new labelled containers automatically, but middleware and certificate files are read from repository configuration.

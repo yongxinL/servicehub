@@ -205,7 +205,7 @@ the `aiservhermes` pattern in [`compose/aiserv.yml`](../../../compose/aiserv.yml
    docker compose up -d --build aiservhermes01
    ```
 
-All agents share the same `aiservlitellm` router and `aiservllamacpp` model, so
+All agents share the same `aiserv9router` router and `aiservllamacpp` model, so
 model capacity is scaled centrally, not per agent. Isolate user data strictly at
 the volume boundary; never point two people at the same `HERMES_DATA_0X`.
 

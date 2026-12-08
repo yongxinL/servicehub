@@ -10,7 +10,7 @@ ServiceHub is a self-hosted HomeLab services platform built on Docker Compose. I
 - [Project Structure](#project-structure)
 - [Core Services](#core-services)
 - [Depot (Source Control + CI)](#depot-source-control--ci)
-- [AI Agent Platform (aiagn)](#ai-agent-platform-aiagn)
+- [AI Agent Platform (aiserv)](#ai-agent-platform-aiserv)
 - [Web Applications](#web-applications)
 - [Observability Stack (obsvc)](#observability-stack-obsvc)
 - [Email Stack (poste)](#email-stack-poste)
@@ -37,7 +37,7 @@ Compose files are split by functional domain:
 | `compose/infra.yml` | `authn*` | Authentication / SSO (Authentik) |
 | `compose/devops.yml` | `depot*` | Source control + CI (Forgejo + Forgejo Actions runner) |
 | `compose/webapp.yml` | `wbapp*` | Homepage / CMS (Confluence) + Open WebUI |
-| `compose/aiserv.yml` | `aiagn*` | AI agents + LLM inference (Hermes + LiteLLM + llama.cpp) |
+| `compose/aiserv.yml` | `aiserv*` | AI agents + LLM inference (Hermes + 9Router + llama.cpp) |
 | `compose/obsvce.yml` | `obsvc*` | Observability (metrics + logs + Grafana) |
 | `compose/mailsv.yml` | `poste*` | Email services (Stalwart + Bulwark) — **disabled by default** (OCI blocks port 25) |
 
@@ -53,7 +53,7 @@ graph TD
         Traefik -->|git.domain| Forgejo[depotservice\nForgejo + Actions]
         Traefik -->|www.domain + apex| Confluence[wbappcmshome\nConfluence]
         Traefik -->|chats.domain| OpenWebUI[wbappwebchat\nOpen WebUI]
-        Traefik -->|space0.domain| Hermes[aiagnherm00\nHermes Agent]
+        Traefik -->|space0.domain| Hermes[aiservhermes\nHermes Agent]
         Traefik -->|stats.domain| Grafana[obsvcgrafana\nGrafana]
         Traefik -->|mail.domain| Stalwart[posteservice\nStalwart Mail Server]
         Traefik -->|webmail.domain| Bulwark[postewebmail\nBulwark Webmail]
@@ -63,10 +63,9 @@ graph TD
         Authentik -->|depends on| PostgreSQL
         Confluence -->|depends on| Authentik
         Forgejo -->|schedules| Runner[depotrunner\nForgejo Actions Runner]
-        Hermes -->|hermes| LiteLLM[aiagnlitellm\nComplexity Router]
-        LiteLLM -->|depends on| PostgreSQL
-        LiteLLM -->|hephaestus| Gemma[aiagnchatllm\nllama.cpp Gemma-4 local]
-        LiteLLM -->|prometheus| MiniMax[MiniMax 2.7\nCloud API]
+        Hermes -->|hermes| Niner[aiserv9router\nAI Gateway]
+        Niner -->|hephaestus| Gemma[aiservllamacpp\nllama.cpp Gemma-4 local]
+        Niner -->|prometheus| MiniMax[MiniMax 2.7\nCloud API]
         Grafana -.->|metrics| VM[obsvcvicmtrx\nVictoriaMetrics]
         Grafana -.->|logs| VL[obsvcviclogs\nVictoriaLogs]
         VM -.->|scrapes| Alloy[obsvcgrafaly\nGrafana Alloy]
@@ -96,7 +95,7 @@ servicehub/
 │   ├── dbsvc.yml               # MariaDB + PostgreSQL
 │   ├── authn.yml               # Authentik server + worker + init
 │   ├── wbapp.yml               # Homepage / CMS (Confluence) + Open WebUI
-│   ├── aiagn.yml               # Hermes agents + LiteLLM + llama.cpp
+│   ├── aiserv.yml               # Hermes agents + 9Router + llama.cpp
 │   ├── depot.yml               # Forgejo + Forgejo Actions runner
 │   ├── obsvc.yml               # Observability stack (VictoriaMetrics + VictoriaLogs + Grafana)
 │   └── poste.yml               # Email services (Stalwart mail server + Bulwark webmail)
@@ -129,12 +128,8 @@ servicehub/
 │   │   ├── apply-overlay.sh              # Replays persisted /opt/hermes edits at startup
 │   │   ├── overlay-*                     # Overlay tooling (track / save / patch)
 │   │   └── default/                      # Default profile files baked into the image
-│   ├── litellm/
-│   │   ├── README.md                     # LiteLLM service documentation
-│   │   ├── Dockerfile
-│   │   ├── config.default.yaml           # LiteLLM routing config (baked into image)
-│   │   ├── smartrouter.py                # Content-based routing hook (privacy + complexity)
-│   │   └── entrypoint.sh
+│   ├── 9router/
+│   │   ├── Dockerfile                    # 9Router image (FROM decolua/9router:latest)
 │   ├── llamacpp/
 │   │   ├── README.md                     # llama.cpp chat inference documentation
 │   │   ├── Dockerfile
@@ -144,18 +139,18 @@ servicehub/
 │   │   └── Dockerfile
 │   ├── fastcrw/                          # Optional web-search stack (not included by default)
 │   │   ├── README.md                     # FastCRW + renderers + SearXNG documentation
-│   │   ├── Dockerfile                    # aiagnfastcrw image build
-│   │   ├── compose.yml                   # aiagnfastcrw
+│   │   ├── Dockerfile                    # aiservfastcrw image build
+│   │   ├── compose.yml                   # aiservfastcrw
 │   │   ├── config.docker.toml
 │   │   ├── entrypoint.sh
-│   │   ├── chromium/                     # aiagnchromum — browserless stealth renderer
+│   │   ├── chromium/                     # aiservchromum — browserless stealth renderer
 │   │   │   ├── compose.yml
 │   │   │   └── Dockerfile
-│   │   └── lightpanda/                   # aiagnlighpda — LightPanda JS renderer
+│   │   └── lightpanda/                   # aiservlighpda — LightPanda JS renderer
 │   │       ├── compose.yml
 │   │       └── Dockerfile
 │   ├── searxng/                          # Optional search backend
-│   │   ├── compose.yml                   # aiagnsearxng
+│   │   ├── compose.yml                   # aiservsearxng
 │   │   └── Dockerfile
 │   ├── grafana/
 │   │   ├── README.md                     # Grafana service documentation
@@ -222,15 +217,15 @@ Setup, configuration, Actions runner registration and operations are documented 
 
 ---
 
-## AI Agent Platform (aiagn)
+## AI Agent Platform (aiserv)
 
-Local and cloud LLM services power the Hermes AI agents. The llama.cpp server provides fast, private on-device inference; LiteLLM acts as a unified API gateway and complexity router between local and cloud providers. All AI services live in [`compose/aiserv.yml`](compose/aiserv.yml).
+Local and cloud LLM services power the Hermes AI agents. The llama.cpp server provides fast, private on-device inference; 9Router acts as a unified AI gateway between local and cloud providers. All AI services live in [`compose/aiserv.yml`](compose/aiserv.yml).
 
 | Service | Runs as | Full documentation |
 |---|---|---|
-| Hermes Agent — single shared agent workspace + gateway | `aiagnherm00` (+ one-shot `aiagnhermint`) | [docs/operations/services/hermesagent.md](docs/operations/services/hermesagent.md) |
-| LiteLLM Proxy — unified API gateway + complexity router | `aiagnlitellm` | [docs/operations/services/litellm.md](docs/operations/services/litellm.md) |
-| llama.cpp chat inference — local Gemma tier | `aiagnchatllm` | [docs/operations/services/llamacpp.md](docs/operations/services/llamacpp.md) |
+| Hermes Agent — single shared agent workspace + gateway | `aiservhermes` (+ one-shot `aiservhermesinit`) | [docs/operations/services/hermesagent.md](docs/operations/services/hermesagent.md) |
+| 9Router AI Gateway — unified AI gateway | `aiserv9router` | [docs/operations/services/niner.md](docs/operations/services/niner.md) |
+| llama.cpp chat inference — local Gemma tier | `aiservllamacpp` | [docs/operations/services/llamacpp.md](docs/operations/services/llamacpp.md) |
 
 **At a glance:**
 
@@ -238,11 +233,11 @@ Local and cloud LLM services power the Hermes AI agents. The llama.cpp server pr
 |---|---|
 | Hermes workspace port | 12320 (login with `HERMES_WORKSPACE_PASSWD_00`) |
 | Hermes gateway API port | 12330 (internal) |
-| LiteLLM admin UI | `http://<host>:12380/ui` |
+| 9Router admin UI | `https://cerberus.${DOMAIN_NAME}` |
 | Local model | Gemma 4 GGUF on llama.cpp (`hephaestus`) |
 | Cloud model | MiniMax 2.7 (`prometheus`) |
 
-**LLM routing from Hermes:** all agent requests use `model: hermes`; the LiteLLM proxy routes to hephaestus (local Gemma) or prometheus (MiniMax 2.7) based on message content. Users can override by prefixing their message:
+**LLM routing from Hermes:** all agent requests use `model: hermes`; the 9Router gateway routes to hephaestus (local Gemma) or prometheus (MiniMax 2.7) based on message content. Users can override by prefixing their message:
 
 ```
 [cloud] write a grant proposal for the school...   → prometheus / MiniMax 2.7
@@ -251,23 +246,23 @@ Local and cloud LLM services power the Hermes AI agents. The llama.cpp server pr
 [e] translate this paragraph                       → hephaestus / Gemma (shorthand)
 ```
 
-See [docs/operations/services/litellm.md](docs/operations/services/litellm.md#routing-logic) for the full routing rules, and [docs/operations/services/hermesagent.md](docs/operations/services/hermesagent.md) for the workspace, overlay system and profiles.
+See [docs/operations/services/niner.md](docs/operations/services/niner.md#routing-logic) for the full routing rules, and [docs/operations/services/hermesagent.md](docs/operations/services/hermesagent.md) for the workspace, overlay system and profiles.
 
 ### Multi-user & scaling
 
 Hermes Agent is **single-user / single-tenant**: one container serves exactly one login and one agent identity. Everything under a Hermes home — sessions, `MEMORY.md`, `USER.md`, skills and `state.db` — is shared by anyone logged into that container. Upstream is explicit that profiles are *configuration, not a person* and that profile multiplexing "does not authenticate or authorize end users". See [docs/operations/services/hermesagent.md](docs/operations/services/hermesagent.md#multi-user-support) for the full findings.
 
-The stack therefore ships **one** Hermes Agent (`aiagnherm00`) that acts as a shared team assistant. When more people need their **own** private agent, add another isolated container rather than sharing one login. To scale to N users, replicate the `aiagnherm00` pattern in [`compose/aiserv.yml`](compose/aiserv.yml):
+The stack therefore ships **one** Hermes Agent (`aiservhermes`) that acts as a shared team assistant. When more people need their **own** private agent, add another isolated container rather than sharing one login. To scale to N users, replicate the `aiservhermes` pattern in [`compose/aiserv.yml`](compose/aiserv.yml):
 
-1. **Add a data volume + init entry** — extend `aiagnhermint` with `/data0X`, or add a sibling init container, pointing at `${APPS_DATA}/hermesagent/0X`.
-2. **Duplicate the `aiagnherm00` service** as `aiagnherm0X`, with:
+1. **Add a data volume + init entry** — extend `aiservhermesinit` with `/data0X`, or add a sibling init container, pointing at `${APPS_DATA}/hermesagent/0X`.
+2. **Duplicate the `aiservhermes` service** as `aiservhermes0X`, with:
    - its own `${HERMES_DATA_0X}:/opt/data` volume,
    - its own `HERMES_WORKSPACE_PASSWD_0X` and (optionally) `HERMES_WORKSPACE_DOMAIN_0X`,
    - a unique host port (`1232X:12320`).
 3. **Add the matching `HERMES_WORKSPACE_PASSWD_0X`, `HERMES_DATA_0X` and `HERMES_WORKSPACE_DOMAIN_0X`** variables to `.env` / [`env.example`](env.example).
-4. **Recreate** with `docker compose up -d --build aiagnherm0X`.
+4. **Recreate** with `docker compose up -d --build aiservhermes0X`.
 
-All agents share the same `aiagnlitellm` router and `aiagnchatllm` model, so GPU/RAM scaling is handled centrally there — only per-user data and the workspace need duplicating. For identity-aware routing you can front the agents with Authentik and map each user to a container, but do **not** point multiple people at a single Hermes login.
+All agents share the same `aiserv9router` gateway and `aiservllamacpp` model, so GPU/RAM scaling is handled centrally there — only per-user data and the workspace need duplicating. For identity-aware routing you can front the agents with Authentik and map each user to a container, but do **not** point multiple people at a single Hermes login.
 
 ---
 
@@ -316,7 +311,7 @@ graph LR
     Grafana -->|query| VL
 ```
 
-Grafana is reachable at `https://${OBSVC_DOMAIN}` behind Authentik forward-auth and ships pre-built dashboards for node, Docker/cAdvisor, Traefik, VictoriaMetrics, LiteLLM and VictoriaLogs.
+Grafana is reachable at `https://${OBSVC_DOMAIN}` behind Authentik forward-auth and ships pre-built dashboards for node, Docker/cAdvisor, Traefik, VictoriaMetrics, 9Router and VictoriaLogs.
 
 ---
 
@@ -448,7 +443,7 @@ For remote deployments via the Forgejo Actions workflow, `acme.json` is restored
 
 ### 5. Prepare Data Directories
 
-Service init containers (`authnsvcinit`, `depotsvcinit`, `aiagnhermint`, `obsvcgrafint`) fix ownership on every boot. To prepare directories ahead of time:
+Service init containers (`authnsvcinit`, `depotsvcinit`, `aiservhermesinit`, `obsvcgrafint`) fix ownership on every boot. To prepare directories ahead of time:
 
 ```bash
 mkdir -p ${APPS_DATA}/databases/{mariadb,pgsqldb}
@@ -648,7 +643,7 @@ Set these in **Forgejo → Repository → Settings → Actions → Secrets**.
 1. Open the repository in Forgejo (`https://${DEPOT_DOMAIN}`) → **Actions**
 2. Select the **deploy** workflow and click **Run workflow**
 3. Set the inputs:
-   - **service** — `all` (default) to deploy every app service, or one from the dropdown (`wbappcmshome`, `wbappwebchat`, `aiagnlitellm`, `aiagnchatllm`, `aiagnherm00`, `obsvcvicmtrx`, `obsvcviclogs`, `obsvcgrafaly`, `obsvcgrafana`, `posteservice`, `postewebmail`). Foundational services are not listed — see [Deploy scope](#how-it-works).
+   - **service** — `all` (default) to deploy every app service, or one from the dropdown (`webappwpress`, `webappconf`, `webappocis`). Foundational services are not listed — see [Deploy scope](#how-it-works).
    - **environment** — `stag` (default) or `prod`
    - **branch** — branch to deploy (default `main`)
 4. Click the green **Run workflow** button — progress and logs appear in the workflow run page
@@ -730,7 +725,7 @@ docker compose pull && docker compose up -d
 
 All settings are controlled via `.env`. The template [`env.example`](env.example) documents every variable. Key sections:
 
-> Services with a dedicated README ([Traefik](docs/operations/services/traefik.md), [Authentik](docs/operations/services/authentik.md), [MariaDB](docs/operations/services/mariadb.md), [PostgreSQL](docs/operations/services/postgresql.md), [Forgejo + Actions](docs/operations/services/forgejo.md), [Confluence](docs/operations/services/confluence.md), [Hermes Agent](docs/operations/services/hermesagent.md), [LiteLLM](docs/operations/services/litellm.md), [llama.cpp](docs/operations/services/llamacpp.md), [Open WebUI](docs/operations/services/openwebui.md), [VictoriaMetrics](docs/operations/services/victoriametrics.md), [VictoriaLogs](docs/operations/services/victorialogs.md), [Grafana](docs/operations/services/grafana.md)) also document their own variables there. [Stalwart](docs/archive/2026-10-mailsv-removal/docs/operations/services/stalwart.md) and [Bulwark](docs/archive/2026-10-mailsv-removal/docs/operations/services/bulwark.md) are archived.
+> Services with a dedicated README ([Traefik](docs/operations/services/traefik.md), [Authentik](docs/operations/services/authentik.md), [MariaDB](docs/operations/services/mariadb.md), [PostgreSQL](docs/operations/services/postgresql.md), [Forgejo + Actions](docs/operations/services/forgejo.md), [Confluence](docs/operations/services/confluence.md), [Hermes Agent](docs/operations/services/hermesagent.md), [9Router](docs/operations/services/niner.md), [llama.cpp](docs/operations/services/llamacpp.md), [Open WebUI](docs/operations/services/openwebui.md), [VictoriaMetrics](docs/operations/services/victoriametrics.md), [VictoriaLogs](docs/operations/services/victorialogs.md), [Grafana](docs/operations/services/grafana.md)) also document their own variables there. [Stalwart](docs/archive/2026-10-mailsv-removal/docs/operations/services/stalwart.md) and [Bulwark](docs/archive/2026-10-mailsv-removal/docs/operations/services/bulwark.md) are archived.
 
 ### General
 
@@ -774,17 +769,17 @@ All settings are controlled via `.env`. The template [`env.example`](env.example
 | `WBHOME_TAG` | Confluence image tag (default: `10.2`) |
 | `OWEBUI_DOMAIN` | Open WebUI hostname (e.g. `chats.example.com`) |
 
-### AI Agent Platform (aiagn)
+### AI Agent Platform (aiserv)
 
-The agent platform variables are documented in the service READMEs — see [Hermes Agent](docs/operations/services/hermesagent.md#configuration-in-env), [LiteLLM](docs/operations/services/litellm.md#configuration) and [llama.cpp](docs/operations/services/llamacpp.md#configuration). In short:
+The agent platform variables are documented in the service READMEs — see [Hermes Agent](docs/operations/services/hermesagent.md#configuration-in-env), [9Router](docs/operations/services/niner.md#configuration) and [llama.cpp](docs/operations/services/llamacpp.md#configuration). In short:
 
 | Variable | Description |
 |---|---|
 | `HERMES_WORKSPACE_PASSWD_00` | Workspace web UI password (port 12320) |
 | `HERMES_DATA_00` | Agent data directory (default `${APPS_DATA}/hermesagent/00`) |
 | `HERMES_WORKSPACE_DOMAIN_00` | Optional Traefik domain (empty = IP:port only) |
-| `LITEM_API_KEY` | LiteLLM master API key, shared by Hermes and other in-stack clients |
-| `LITEM_*` | LiteLLM proxy, admin UI and provider routing settings |
+| `AIGATE_API_KEY` | 9Router master API key, shared by Hermes and other in-stack clients |
+| `AIGATE_*` | 9Router gateway, admin UI and provider routing settings |
 | `LLAMA_CHTMDL` / `LLAMA_CHTARG` / `HF_TOKEN` | llama.cpp model, server flags, HuggingFace token |
 
 ### Observability (obsvc)

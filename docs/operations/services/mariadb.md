@@ -6,7 +6,7 @@
 
 [MariaDB 11.8](https://mariadb.org/) provides a MySQL-compatible relational database. It is defined by the `inframariadb` service in [`compose/infra.yml`](../../../compose/infra.yml) and built from [`shared/mariadb/Dockerfile`](../../../shared/mariadb/Dockerfile) (`FROM mariadb:11.8`).
 
-> **Note:** WordPress (`webappwpress`) and ForgeJo (`devopsforgejo`) both use MariaDB in the default stack (ADR-012). Authentik and LiteLLM use PostgreSQL and are outside the default OCI stack (ADR-009). `MARIADB_DATABASES` must include `${WORKSPACE_DBNAME}` (WordPress) and `${SOURCECODE_DBNAME}` (ForgeJo).
+> **Note:** WordPress (`webappwpress`) and ForgeJo (`devopsforgejo`) both use MariaDB in the default stack (ADR-012). Authentik and 9Router use PostgreSQL and are outside the default OCI stack (ADR-009). `MARIADB_DATABASES` must include `${WORKSPACE_DBNAME}` (WordPress) and `${SOURCECODE_DBNAME}` (ForgeJo).
 
 ## Service details
 

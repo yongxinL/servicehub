@@ -151,7 +151,7 @@ Dynamic configuration lives in `advanced/` and is loaded by the file provider.
 | `keystone-token-ratelimit` | Keystone `/oauth/token` | 10/s, burst 20 | Direct remote address |
 | `dashboard-auth-ratelimit` | Traefik dashboard auth | 5/s, burst 10 | Direct remote address |
 | `grafana-login-ratelimit` | Grafana `/login` | 5/s, burst 15 | Direct remote address |
-| `routeniner-api-ratelimit` | 9Router `/v1` API | 100/min, burst 30 | Direct remote address |
+| `aiserv9router-api-ratelimit` | 9Router `/v1` API | 100/min, burst 30 | Direct remote address |
 | `routeniner-ui-ratelimit` | 9Router UI (whole catch-all) | 5/s, burst 10 | Direct remote address |
 
 > **9Router rate limits:** the API limit (100/min, burst 30) is coarse abuse protection — the Bearer API key is the primary API authentication control. Clients behind the same NAT share one IP bucket, so agentic workloads may need adjustment. If legitimate traffic receives 429 responses, the documented next candidate is 180/min, burst 60 (apply after evidence, in `shared/traefik/advanced/middlewares-security.yml`). The UI limit is attached to the whole UI catch-all because 9Router login paths are not reliably known for login-specific throttling — normal authenticated navigation can be throttled; narrow it if that proves disruptive.

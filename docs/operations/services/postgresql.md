@@ -1,6 +1,6 @@
 # PostgreSQL — ServiceHub
 
-> The primary relational database for Authentik, LiteLLM and Confluence.
+> The primary relational database for Authentik, 9Router and Confluence.
 
 ## Overview
 
@@ -22,7 +22,7 @@
 | Service | Database variable |
 |---|---|
 | Authentik (`infraauth` / `infraauthwrk`) | `IDENTITY_DBNAME` |
-| LiteLLM (`aiservlitellm`) | `AIGATE_DBNAME` |
+| Legacy LiteLLM (`aiservlitellm`, removed — 9Router uses SQLite) | `AIGATE_DBNAME` |
 | Confluence (`webappconf`, optional homepage rollback) | `WORKSPACE_DBNAME` |
 | Stalwart (`mailsvstalwart`) | `POSTOFFICE_DBNAME` — sole mail data store (accounts, messages, indexes, blobs) (disabled; OCI blocks port 25) |
 

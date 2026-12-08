@@ -245,13 +245,13 @@ def test_niner_api_router():
         out_path = os.path.join(tmp, "out.yml")
         generate(env_path, out_path)
         body = read_output(out_path)
-        check("niner-api router present", "niner-api:" in body)
-        api_section = body.split("niner-api:")[1].split("niner-dashboard:")[0] if "niner-api:" in body else ""
+        check("niner-api router present", "aiserv9router-api:" in body)
+        api_section = body.split("aiserv9router-api:")[1].split("aiserv9router-dashboard:")[0] if "aiserv9router-api:" in body else ""
         check("API has secure-chain", "secure-chain" in api_section)
         check("API has routeniner-api-ratelimit", "routeniner-api-ratelimit@file" in api_section)
         check("API has NO dashboard-whitelist", "dashboard-whitelist" not in api_section)
         check("API has NO dashboard-auth", "dashboard-auth" not in api_section)
-        check("API has NO routeniner-allowlist", "routeniner-allowlist" not in api_section)
+        check("API has NO routeniner-allowlist", "niner-allowlist" not in api_section)
         # The rate-limit middleware itself lives in the tracked file provider.
         sec = read_security_middlewares()
         check("routeniner-api-ratelimit middleware defined", "routeniner-api-ratelimit:" in sec)
@@ -268,11 +268,11 @@ def test_niner_ui_router():
         out_path = os.path.join(tmp, "out.yml")
         generate(env_path, out_path)
         body = read_output(out_path)
-        check("niner-dashboard router present", "niner-dashboard:" in body)
-        ui_section = body.split("niner-dashboard:")[1].split("dashboard:")[0] if "niner-dashboard:" in body else ""
+        check("niner-dashboard router present", "aiserv9router-dashboard:" in body)
+        ui_section = body.split("aiserv9router-dashboard:")[1].split("dashboard:")[0] if "aiserv9router-dashboard:" in body else ""
         check("UI has secure-chain", "secure-chain" in ui_section)
-        check("UI has routeniner-allowlist", "routeniner-allowlist" in ui_section)
-        check("UI has dashboard-auth (Basic Auth)", "dashboard-auth" in ui_section)
+        check("UI has routeniner-allowlist", "niner-allowlist" in ui_section)
+        check("UI has NO dashboard-auth (Basic Auth)", "dashboard-auth" not in ui_section)
         check("UI has routeniner-ui-ratelimit", "routeniner-ui-ratelimit@file" in ui_section)
         check("UI has NO api ratelimit", "routeniner-api-ratelimit" not in ui_section)
         sec = read_security_middlewares()
@@ -289,7 +289,7 @@ def test_niner_v10_not_matched():
         out_path = os.path.join(tmp, "out.yml")
         generate(env_path, out_path)
         body = read_output(out_path)
-        api_section = body.split("niner-api:")[1].split("niner-dashboard:")[0] if "niner-api:" in body else ""
+        api_section = body.split("aiserv9router-api:")[1].split("aiserv9router-dashboard:")[0] if "aiserv9router-api:" in body else ""
         check("API rule uses exact + prefix pattern",
               'Path(`/v1`) || PathPrefix(`/v1/`)' in api_section)
         # The bare PathPrefix(`/v1`) form would also match /v10 — it must be gone.

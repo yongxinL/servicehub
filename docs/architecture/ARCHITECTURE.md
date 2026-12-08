@@ -91,7 +91,7 @@ This diagram is an architectural summary, not a complete dependency graph. Exact
 
 ## Observability Architecture
 
-Grafana Alloy collects host metrics, container metrics, Traefik metrics, Alloy metrics, and Docker container logs for the OCI-hosted scope. It remote-writes metrics to VictoriaMetrics and pushes logs to VictoriaLogs. Grafana provisions both data sources and repository dashboards. LiteLLM, `aiserv`, Stalwart, Bulwark, and other relocated mail-platform telemetry are outside ADR-010.
+Grafana Alloy collects host metrics, container metrics, Traefik metrics, Alloy metrics, and Docker container logs for the OCI-hosted scope. It remote-writes metrics to VictoriaMetrics and pushes logs to VictoriaLogs. Grafana provisions both data sources and repository dashboards. 9Router, `aiserv`, Stalwart, Bulwark, and other relocated mail-platform telemetry are outside ADR-010.
 
 Grafana alerting is enabled with `render_only_panels=true`. No notification channel, severity model, ownership list, or alert test evidence is present in the repository.
 

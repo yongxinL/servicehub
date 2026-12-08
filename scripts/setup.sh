@@ -51,8 +51,7 @@ inject_secrets() {
     GRAFANA_PASS=$(openssl rand -hex 16 | head -c 18)
     AUTHK_PASS=$(openssl rand -base64 36 | tr -d '\n')
     AUTHK_SECRET=$(openssl rand -base64 60 | tr -d '\n')
-    LITELLM_APIKEY="sk-$(openssl rand -hex 24)"
-    LITELLM_ADMPWD=$(openssl rand -base64 24 | tr -d '\n')
+    NINER_APIKEY="sk-$(openssl rand -hex 24)"
     RUNNER_SECRET=$(openssl rand -hex 20)
     HERMES_WORKSPACE_PASSWD_00=$(openssl rand -base64 24 | tr -d '\n')
     WEBMAIL_SESSION_SECRET=$(openssl rand -base64 32 | tr -d '\n')
@@ -65,8 +64,7 @@ inject_secrets() {
         -e "s|<YOUR_STRONG_GRAFANA_PASSWORD>|${GRAFANA_PASS}|g" \
         -e "s|<YOUR_STRONG_AUTHENTIK_PASSWORD>|${AUTHK_PASS}|g" \
         -e "s|<YOUR_STRONG_AUTHENTIK_SECRETKEY>|${AUTHK_SECRET}|g" \
-        -e "s|<YOUR_LITELLM_MASTER_API_KEY>|${LITELLM_APIKEY}|g" \
-        -e "s|<YOUR_STRONG_LITELLM_ADMIN_PASSWORD>|${LITELLM_ADMPWD}|g" \
+        -e "s|<YOUR_9ROUTER_MASTER_API_KEY>|${NINER_APIKEY}|g" \
         -e "s|<YOUR_SOURCECODE_RUNNER_SECRET>|${RUNNER_SECRET}|g" \
         -e "s|<YOUR_HERMES_WORKSPACE_PASSWORD_00>|${HERMES_WORKSPACE_PASSWD_00}|g" \
         -e "s|<YOUR_STRONG_WEBMAIL_SESSION_SECRET>|${WEBMAIL_SESSION_SECRET}|g" \
@@ -741,15 +739,15 @@ status_summary() {
     echo "Traefik file-provider: watching ${PROJECT_ROOT}/shared/traefik/advanced"
 
     # Service health
-    local services=("routetraefik" "obsvcegrafana" "webappwpress" "routeniner")
+    local services=("routetraefik" "obsvcegrafana" "webappwpress" "aiserv9router")
     for svc in "${services[@]}"; do
         local status=$(docker compose ps "$svc" --format "{{.Status}}" 2>/dev/null | head -1)
         echo "$svc: ${status:-not running}"
     done
 
     # 9Router security boundaries
-    echo "9Router UI allowlist: $(grep -q 'routeniner-allowlist' "$ADMIN_ROUTERS_FILE" 2>/dev/null && echo "configured" || echo "NOT SET")"
-    echo "9Router UI Basic Auth: $(grep -q 'dashboard-auth' "$ADMIN_ROUTERS_FILE" 2>/dev/null && echo "configured" || echo "NOT SET")"
+    echo "9Router UI allowlist: $(grep -q 'niner-allowlist' "$ADMIN_ROUTERS_FILE" 2>/dev/null && echo "configured" || echo "NOT SET")"
+    echo "9Router UI Basic Auth: none (native login only)"
     echo "9Router UI native login: application-managed"
     echo "9Router /v1 API key: application-managed"
     echo "9Router /v1 rate limit: 100/min, burst 30"
