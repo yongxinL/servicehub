@@ -36,8 +36,23 @@ services:
             # Prevent automatic exposure of all containers; only expose containers
             - "--providers.docker.exposedbydefault=false"
             # file provider configuration
-            - "--providers.file.directory=/traefik/config/advanced"
-            # Hot-reload dynamic config (admin routers in admin-routers.yml) without a restart
+            #
+            # The provider directory is the DEDICATED ${APPS_DATA}/shared/gateway/provider
+            # directory, NOT the tracked advanced directory and NOT the gateway
+            # root: it holds only the generated traefik-config-runtime.yml plus
+            # symlinks to the approved static middlewares. The gateway root
+            # (which holds the authoritative security-policies.yml and the
+            # legacy egress-policies.conf) is never mounted as a whole here for
+            # dynamic config — only this directory is watched, so the policy
+            # input and the legacy .conf are never parsed as Traefik dynamic
+            # configuration.
+            #
+            # Verified with the deployed image (Traefik 3.7/3.8): an atomic
+            # replace of the generated file inside this directory is picked up
+            # without a restart. A bind-mounted single FILE is NOT sufficient
+            # (the container keeps the old inode after os.replace).
+            - "--providers.file.directory=/traefik/config/gateway"
+            # Hot-reload dynamic config without a restart
             - "--providers.file.watch=true"
             # Use ACME (Let's Encrypt) to generate/renew certificates via TLS challenge
             - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
@@ -87,5 +102,5 @@ services:
                 max-file: "5"
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock:ro
-            - ../shared/traefik/advanced:/traefik/config/advanced:ro
+            - ${APPS_DATA}/shared/gateway/provider:/traefik/config/gateway:ro
             - ${APPS_DATA}/shared/certs:/letsencrypt
