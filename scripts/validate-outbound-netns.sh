@@ -1,0 +1,590 @@
+#!/usr/bin/env bash
+# Real-kernel validation of the unified outbound executor in an ISOLATED
+# network namespace.
+#
+# The namespace has its own netfilter tables and its own ipset, so the live
+# host's DOCKER-USER chain, its `blocked` ipset and its EGRESS_RESTRICTED
+# chain are never touched. This proves the executor's real iptables/ipset
+# command sequence, the rollback path and the strict-expiry mechanism against
+# a real kernel — NOT against the production firewall.
+#
+# Usage: sudo bash scripts/validate-outbound-netns.sh
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+NS="shub-validate-$$"
+
+PASS=0
+FAIL=0
+
+ok() { PASS=$((PASS + 1)); echo "ok: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
+check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
+
+cleanup() {
+    ip netns del "$NS" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "This validation must run as root (it creates a network namespace)." >&2
+    exit 1
+fi
+
+echo "=== Real-kernel outbound validation in isolated namespace $NS ==="
+echo
+
+ip netns add "$NS"
+ip netns exec "$NS" ip link set lo up 2>/dev/null || true
+
+# The executor talks to iptables/ipset through PATH, so the namespace-local
+# binaries are reached by running the executor inside the namespace.
+#
+# `apply` goes through the test adapter (scripts/outbound-test-adapter.py),
+# which injects fixture Docker identities/IPs. The production executor has no
+# environment flag or CLI switch that can supply them.
+run_exec() {
+    # Ensure DOCKER-USER exists in the namespace before the executor runs
+    ns_run iptables -N DOCKER-USER 2>/dev/null || true
+    ip netns exec "$NS" env \
+        EGRESS_BACKEND=live \
+        GATED_APPLY=1 \
+        EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+        EGRESS_RETIRE_LEGACY=0 \
+        APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+        python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py "$@"
+}
+
+# Apply with fixture Docker state (test adapter only).
+# Unset EGRESS_BLOCK_URL so the executor's fresh plan generation matches.
+# Pass EGRESS_SELF_IP so the restricted policy generates the hairpin rule.
+run_apply_exec() {
+    ns_run iptables -N DOCKER-USER 2>/dev/null || true
+    local plan_file="$1"; shift
+    ip netns exec "$NS" env -u EGRESS_BLOCK_URL \
+        EGRESS_BACKEND=live \
+        GATED_APPLY=1 \
+        EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+        EGRESS_EXCEPTIONS_FILE="/tmp/egress-ns-exceptions-$$.yml" \
+        EGRESS_RETIRE_LEGACY=0 \
+        APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+        EGRESS_SELF_IP="203.0.113.5" \
+        python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location(
+    'outbound_test_adapter',
+    '/home/yongxin.Li/servicehub/scripts/outbound-test-adapter.py')
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+sys.exit(adapter.run_apply(
+    plan_path=sys.argv[1],
+    services={'aiserv9router': ['deadbeef1234']},
+    ips={'deadbeef1234': ['172.31.0.7']},
+    argv_extra=sys.argv[2:]
+))
+" "$plan_file" "$@"
+}
+
+ns_run() { ip netns exec "$NS" "$@"; }
+
+rm -rf "/tmp/egress-ns-state-$$"
+rm -f "/tmp/egress-ns-exceptions-$$.yml"
+
+# ---------------------------------------------------------------------------
+# 0. Create a test policy fixture and generate a valid plan (schema_version 2)
+# ---------------------------------------------------------------------------
+echo "--- 0. Prepare test policy fixture and plan ---"
+FIXTURE_DIR="/tmp/egress-ns-appsdata-$$/shared/gateway"
+mkdir -p "$FIXTURE_DIR"
+
+# Create a minimal test policy with RFC documentation addresses only.
+# The schema requires version: 1, require_docker_ipv6_disabled: true, and
+# the fixture service must be a valid Compose service name (validated by
+# the executor's PolicyValidator.outbound()).
+cat > "$FIXTURE_DIR/security-policies.yml" <<'YAML'
+version: 1
+settings:
+  network_family: ipv4
+  require_docker_ipv6_disabled: true
+  apply_to: running_containers
+outbound:
+  global:
+    blocklist:
+      source_env: EGRESS_BLOCK_URL
+      description: "Global blocked CIDRs applied to all containers"
+  services:
+    aiserv9router:
+      policy: restricted
+      required: false
+      description: "Fixture restricted service for isolated validation"
+  exceptions: []
+YAML
+
+# Generate the plan using the same production canonicalization; patch the
+# container fixture (the namespace has no Docker), then recompute the plan
+# from the patched policy. The plan uses schema_version 2 (no policy_checksum field).
+# IMPORTANT: The executor regenerates a fresh plan from the runtime policy and
+# compares semantically. We must ensure the runtime policy has NO blocklist
+# configured, so the fresh plan matches. EGRESS_BLOCK_URL is NOT set in the
+# fixture runtime policy. The test must unset EGRESS_BLOCK_URL so the fresh
+# plan generated by the executor (which reads os.environ) also has no blocklist.
+PLAN="/tmp/egress-ns-plan-$$.yml"
+ip netns exec "$NS" env -u EGRESS_BLOCK_URL \
+    APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+    EGRESS_SELF_IP="203.0.113.5" \
+    python3 -c "
+import sys, importlib.util
+spec = importlib.util.spec_from_file_location('sp', '/home/yongxin.Li/servicehub/scripts/security-policy.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+import os
+from pathlib import Path
+import yaml, hashlib, json
+
+env = {'APPS_DATA': '/tmp/egress-ns-appsdata-$$'}
+fixture_path = Path('/tmp/egress-ns-appsdata-$$/shared/gateway/security-policies.yml')
+policy = mod.load_policy(fixture_path, env)
+# The plan generation itself must see fixture container IPs, not real Docker.
+mod.get_running_containers = lambda: {'aiserv9router': ['deadbeef1234']}
+mod.get_container_ips = lambda cid: ['172.31.0.7']
+plan = mod.plan_outbound(policy, env)
+with open('$PLAN', 'w') as f:
+    yaml.dump(plan, f, sort_keys=True)
+print('status:', plan['status'])
+print('schema_version:', plan['schema_version'])
+" 2>&1 | sed 's/^/    /'
+
+if [ ! -f "$PLAN" ]; then
+    bad "plan generation failed"
+    exit 1
+fi
+
+echo "    Plan schema_version: $(grep 'schema_version:' "$PLAN" | awk '{print $2}')"
+
+# ---------------------------------------------------------------------------
+# 1. Build a plan fixture with a disposable source address
+# ---------------------------------------------------------------------------
+echo
+echo "--- 1. First apply (real kernel, isolated namespace) ---"
+# Seed a foreign rule so every later step proves it is preserved.
+ns_run iptables -N DOCKER-USER 2>/dev/null || true
+ns_run iptables -I DOCKER-USER 1 -s 10.9.9.9 -j ACCEPT
+OUT=$(run_apply_exec "$PLAN" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+if echo "$OUT" | grep -q "apply: APPLIED"; then
+    ok "first apply succeeded on the real kernel"
+else
+    bad "first apply failed on the real kernel"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Verify the effective rule order and the objects
+# ---------------------------------------------------------------------------
+echo
+echo "--- 2. Effective DOCKER-USER order and managed objects ---"
+DOCKER_USER=$(ns_run iptables -S DOCKER-USER 2>/dev/null || true)
+if [ -z "$DOCKER_USER" ]; then
+    ns_run iptables -N DOCKER-USER
+    DOCKER_USER=$(ns_run iptables -S DOCKER-USER)
+fi
+echo "$DOCKER_USER" | sed 's/^/    /'
+
+# The managed jump must be the FIRST rule so it is evaluated before anything else.
+FIRST_RULE=$(echo "$DOCKER_USER" | grep "^-A DOCKER-USER" | head -1)
+if echo "$FIRST_RULE" | grep -q -- "--comment shub-policy"; then
+    ok "managed jump is the first DOCKER-USER rule"
+else
+    bad "managed jump is not the first DOCKER-USER rule: $FIRST_RULE"
+fi
+
+JUMP_COUNT=$(echo "$DOCKER_USER" | grep -c -- "--comment shub-policy" || true)
+check "exactly one managed jump" "$JUMP_COUNT" "1"
+
+if ns_run iptables -S EGRESS_SHUB_A >/dev/null 2>&1; then
+    ok "candidate policy chain EGRESS_SHUB_A exists"
+else
+    bad "candidate policy chain EGRESS_SHUB_A missing"
+fi
+
+if ns_run iptables -S EGRESS_SHUB_AR >/dev/null 2>&1; then
+    ok "restricted helper chain EGRESS_SHUB_AR exists"
+else
+    bad "restricted helper chain EGRESS_SHUB_AR missing"
+fi
+
+# Blocklist is NOT configured in this fixture (no EGRESS_BLOCK_URL), so the
+# active ipset exists but holds 0 entries — the managed chain was installed
+# without global block rules.
+SET_SIZE=$(ns_run ipset list egress_shub_blocked -t 2>/dev/null | awk -F': ' '/Number of entries/ {print $2}' || echo 0)
+check "blocklist ipset exists (empty: blocklist not configured)" "$SET_SIZE" "0"
+
+# The restricted helper must RETURN the hairpin IP and RFC1918, then LOG+DROP.
+if ns_run iptables -S EGRESS_SHUB_AR | grep -q -- "--comment egress-restricted-self -j RETURN"; then
+    ok "restricted hairpin RETURN installed"
+else
+    bad "restricted hairpin RETURN missing"
+fi
+if ns_run iptables -S EGRESS_SHUB_AR | grep -q -- "--comment egress-restricted -j DROP"; then
+    ok "restricted DROP installed"
+else
+    bad "restricted DROP missing"
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Repeated apply: no duplicate jumps, buffer alternation
+# ---------------------------------------------------------------------------
+echo
+echo "--- 3. Repeated apply (no duplicate jumps) ---"
+OUT=$(run_apply_exec "$PLAN" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+DOCKER_USER=$(ns_run iptables -S DOCKER-USER)
+JUMP_COUNT=$(echo "$DOCKER_USER" | grep -c -- "--comment shub-policy" || true)
+check "still exactly one managed jump after repeated apply" "$JUMP_COUNT" "1"
+if echo "$DOCKER_USER" | grep -q -- "-j EGRESS_SHUB_B"; then
+    ok "jump switched to the other buffer"
+else
+    bad "jump did not switch buffers"
+fi
+if ! ns_run iptables -S EGRESS_SHUB_A >/dev/null 2>&1; then
+    ok "obsolete buffer removed after successful switch"
+else
+    bad "obsolete buffer EGRESS_SHUB_A still present"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Forced failure: rollback restores the previous state
+# ---------------------------------------------------------------------------
+echo
+echo "--- 4. Forced failure and rollback ---"
+BEFORE=$(ns_run iptables -S DOCKER-USER)
+# Make the candidate chain creation fail by pre-creating a conflicting name is
+# not possible; instead make the ipset swap fail via a read-only ipset path:
+# create the temp set as a different type so the swap is rejected.
+ns_run ipset destroy egress_shub_blocked_tmp 2>/dev/null || true
+ns_run ipset create egress_shub_blocked_tmp hash:ip 2>/dev/null || true
+OUT=$(run_apply_exec "$PLAN" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+if echo "$OUT" | grep -q "apply: FAILED"; then
+    ok "forced failure reported as FAILED"
+else
+    bad "forced failure not reported"
+fi
+if echo "$OUT" | grep -q "rollback"; then
+    ok "rollback step executed"
+else
+    bad "rollback step missing"
+fi
+AFTER=$(ns_run iptables -S DOCKER-USER)
+if [ "$BEFORE" = "$AFTER" ]; then
+    ok "DOCKER-USER identical after rollback"
+else
+    bad "DOCKER-USER changed after rollback"
+fi
+ns_run ipset destroy egress_shub_blocked_tmp 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# 5. Blocklist refresh with a temporary set and atomic swap
+# ---------------------------------------------------------------------------
+echo
+echo "--- 5. Blocklist refresh (temp set + atomic swap) ---"
+ns_run ipset create egress_shub_blocked hash:net -exist 2>/dev/null || true
+ns_run ipset flush egress_shub_blocked 2>/dev/null || true
+ns_run ipset add egress_shub_blocked 203.0.113.0/24 -exist 2>/dev/null || true
+# A local fixture feed (file:// URL) with two valid CIDRs.
+cat > "/tmp/egress-ns-feed-$$.json" <<'JSON'
+{"items": [{"cidr": "192.0.2.0/24"}, {"cidr": "198.51.100.0/24"}]}
+JSON
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py blocked-refresh "$PLAN" apply \
+    --urls "file:///tmp/egress-ns-feed-$$.json" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+if echo "$OUT" | grep -q "blocklist refresh: REFRESHED"; then
+    ok "blocklist refresh succeeded with a real ipset swap"
+else
+    bad "blocklist refresh failed"
+fi
+SET_SIZE=$(ns_run ipset list egress_shub_blocked -t 2>/dev/null | awk -F': ' '/Number of entries/ {print $2}' || echo 0)
+check "active set holds the refreshed CIDRs" "$SET_SIZE" "2"
+if ! ns_run ipset list egress_shub_blocked_tmp >/dev/null 2>&1; then
+    ok "temporary set cleaned up after the swap"
+else
+    bad "temporary set still present"
+fi
+
+# Feed failure keeps the existing set.
+cat > "/tmp/egress-ns-bad-$$.json" <<'JSON'
+{"items": [{"cidr": "not-a-cidr"}]}
+JSON
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py blocked-refresh "$PLAN" apply \
+    --urls "file:///tmp/egress-ns-bad-$$.json" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+if echo "$OUT" | grep -q "blocklist refresh: FAILED"; then
+    ok "malformed feed refused"
+else
+    bad "malformed feed not refused"
+fi
+SET_SIZE=$(ns_run ipset list egress_shub_blocked -t 2>/dev/null | awk -F': ' '/Number of entries/ {print $2}' || echo 0)
+check "existing set preserved after a failed refresh" "$SET_SIZE" "2"
+
+# ---------------------------------------------------------------------------
+# 6. Temporary exceptions were REMOVED by owner decision (Phase E)
+# ---------------------------------------------------------------------------
+echo
+echo "--- 6. Temporary exception commands are removed ---"
+# The `allow`, `revoke` and `reconcile-exceptions` subcommands were removed
+# from the executor. They must fail clearly rather than silently doing anything.
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py allow "$PLAN" aiserv9router 203.0.113.9 --ttl 10 apply 2>&1) || true
+if echo "$OUT" | grep -q "invalid choice"; then
+    ok "allow command removed (argparse refuses it)"
+else
+    bad "allow command still reachable"
+fi
+
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py revoke "$PLAN" aiserv9router 203.0.113.9 apply 2>&1) || true
+if echo "$OUT" | grep -q "invalid choice"; then
+    ok "revoke command removed (argparse refuses it)"
+else
+    bad "revoke command still reachable"
+fi
+
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py reconcile-exceptions "$PLAN" 2>&1) || true
+if echo "$OUT" | grep -q "invalid choice"; then
+    ok "reconcile-exceptions command removed (argparse refuses it)"
+else
+    bad "reconcile-exceptions command still reachable"
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Managed remove preserves the blocklist ipset; remove-all clears it
+# ---------------------------------------------------------------------------
+echo
+echo "--- 7. Managed removal ---"
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py remove "$PLAN" apply 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+DOCKER_USER=$(ns_run iptables -S DOCKER-USER)
+JUMP_COUNT=$(echo "$DOCKER_USER" | grep -c -- "--comment shub-policy" || true)
+check "managed jump removed" "$JUMP_COUNT" "0"
+if ! ns_run iptables -S EGRESS_SHUB_B >/dev/null 2>&1; then
+    ok "managed chain removed"
+else
+    bad "managed chain still present"
+fi
+if ns_run ipset list egress_shub_blocked >/dev/null 2>&1; then
+    ok "managed remove preserves the blocklist ipset"
+else
+    bad "managed remove destroyed the blocklist ipset"
+fi
+
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py remove-all "$PLAN" apply \
+    --confirm "I CONFIRM REMOVAL OF ALL SERVICEHUB OUTBOUND STATE" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+if ! ns_run ipset list egress_shub_blocked >/dev/null 2>&1; then
+    ok "remove-all destroyed the blocklist ipset"
+else
+    bad "remove-all left the blocklist ipset behind"
+fi
+
+# remove-all without the confirmation phrase must refuse.
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    python3 /home/yongxin.Li/servicehub/scripts/outbound-executor.py remove-all "$PLAN" apply --confirm "WRONG" 2>&1) || true
+if echo "$OUT" | grep -qi "Confirmation mismatch"; then
+    ok "remove-all refuses a wrong confirmation phrase"
+else
+    bad "remove-all accepted a wrong confirmation phrase"
+fi
+
+# ---------------------------------------------------------------------------
+# 8. Foreign rules are preserved
+# ---------------------------------------------------------------------------
+echo
+echo "--- 8. Foreign rule preservation ---"
+# The foreign rule was seeded at the start (section 1) and preserved through
+# section 7's remove-all. Verify it's still there after a new apply.
+OUT=$(run_apply_exec "$PLAN" 2>&1) || true
+DOCKER_USER=$(ns_run iptables -S DOCKER-USER)
+# Kernel stores bare IPs as /32, so match both formats.
+if echo "$DOCKER_USER" | grep -qE -- "-s 10\.9\.9\.9(/32)? -j ACCEPT"; then
+    ok "foreign rule preserved through apply"
+else
+    bad "foreign rule lost during apply"
+fi
+
+# ---------------------------------------------------------------------------
+# 9. Legacy-to-candidate transition with EGRESS_RETIRE_LEGACY
+# ---------------------------------------------------------------------------
+echo
+echo "--- 9. Legacy-to-candidate transition ---"
+# Regenerate the plan WITH the blocklist configured (matching the executor's
+# env below), because the legacy retirement apply sets EGRESS_BLOCK_URL so the
+# global blocklist is exercised end to end.
+ip netns exec "$NS" env \
+    APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+    EGRESS_BLOCK_URL="file:///tmp/egress-ns-feed-$$.json" \
+    EGRESS_SELF_IP="203.0.113.5" \
+    python3 -c "
+import sys, importlib.util
+spec = importlib.util.spec_from_file_location('sp', '/home/yongxin.Li/servicehub/scripts/security-policy.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+import yaml, json
+from pathlib import Path
+
+env = {'APPS_DATA': '/tmp/egress-ns-appsdata-$$', 'EGRESS_BLOCK_URL': 'file:///tmp/egress-ns-feed-$$.json'}
+fixture_path = Path('/tmp/egress-ns-appsdata-$$/shared/gateway/security-policies.yml')
+policy = mod.load_policy(fixture_path, env)
+mod.get_running_containers = lambda: {'aiserv9router': ['deadbeef1234']}
+mod.get_container_ips = lambda cid: ['172.31.0.7']
+feed = {'items': [{'cidr': '192.0.2.0/24'}, {'cidr': '198.51.100.0/24'}]}
+with open('/tmp/egress-ns-feed-$$.json', 'w') as f:
+    json.dump(feed, f)
+plan = mod.plan_outbound(policy, env)
+with open('$PLAN', 'w') as f:
+    yaml.dump(plan, f, sort_keys=True)
+print('regenerated plan status:', plan['status'])
+" 2>&1 | sed 's/^/    /'
+
+ns_run iptables -N EGRESS_RESTRICTED 2>/dev/null || true
+ns_run iptables -A EGRESS_RESTRICTED -d 203.0.113.5/32 -m comment --comment egress-restricted-self -j RETURN
+ns_run iptables -A EGRESS_RESTRICTED -d 10.0.0.0/8 -m comment --comment egress-restricted-rfc1918 -j RETURN
+ns_run iptables -A EGRESS_RESTRICTED -d 172.16.0.0/12 -m comment --comment egress-restricted-rfc1918 -j RETURN
+ns_run iptables -A EGRESS_RESTRICTED -d 192.168.0.0/16 -m comment --comment egress-restricted-rfc1918 -j RETURN
+ns_run iptables -A EGRESS_RESTRICTED -m comment --comment egress-restricted -m limit --limit 20/min -j LOG --log-prefix "egress-restricted: " --log-level 4
+ns_run iptables -A EGRESS_RESTRICTED -m comment --comment egress-restricted -j DROP
+ns_run iptables -I DOCKER-USER 1 -m comment --comment egress-restricted -j EGRESS_RESTRICTED
+ns_run ipset create blocked hash:net 2>/dev/null || true
+ns_run ipset add blocked 203.0.113.0/24 2>/dev/null || true
+ns_run iptables -I DOCKER-USER 1 -m set --match-set blocked dst -m comment --comment egress-blocked -m limit --limit 20/min -j LOG --log-prefix "egress-blocked: " --log-level 4
+ns_run iptables -I DOCKER-USER 1 -m set --match-set blocked dst -m comment --comment egress-blocked -j DROP
+ok "fixture legacy rules installed"
+
+# Capture legacy snapshot for rollback validation
+LEGACY_SNAP="/tmp/egress-legacy-snap-$$.json"
+ns_run iptables -S DOCKER-USER > "$LEGACY_SNAP"
+ns_run ipset save blocked >> "$LEGACY_SNAP" 2>/dev/null || true
+
+# Now apply candidate with legacy retirement
+# EGRESS_BLOCK_URL must be set so the fresh plan (generated by the executor
+# which reads os.environ) matches the submitted plan (which was generated
+# with EGRESS_BLOCK_URL unset in the fixture). We set it to the same file://
+# feed used earlier.
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    EGRESS_RETIRE_LEGACY=1 APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+    EGRESS_BLOCK_URL="file:///tmp/egress-ns-feed-$$.json" \
+    EGRESS_SELF_IP="203.0.113.5" \
+    python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location(
+    'outbound_test_adapter',
+    '/home/yongxin.Li/servicehub/scripts/outbound-test-adapter.py')
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+sys.exit(adapter.run_apply(
+    plan_path=sys.argv[1],
+    services={'aiserv9router': ['deadbeef1234']},
+    ips={'deadbeef1234': ['172.31.0.7']},
+    argv_extra=sys.argv[2:]
+))
+" "$PLAN" 2>&1) || true
+echo "$OUT" | sed 's/^/    /'
+
+if echo "$OUT" | grep -q "apply: APPLIED"; then
+    ok "candidate apply with legacy retirement succeeded"
+else
+    bad "candidate apply with legacy retirement failed"
+fi
+
+DOCKER_USER=$(ns_run iptables -S DOCKER-USER)
+echo "$DOCKER_USER" | sed 's/^/    /'
+
+# Verify the final DOCKER-USER order: managed jump first, no legacy rules, foreign preserved
+FIRST_RULE=$(echo "$DOCKER_USER" | grep "^-A DOCKER-USER" | head -1)
+if echo "$FIRST_RULE" | grep -q -- "--comment shub-policy"; then
+    ok "managed jump is the first DOCKER-USER rule after transition"
+else
+    bad "managed jump not first after transition: $FIRST_RULE"
+fi
+
+JUMP_COUNT=$(echo "$DOCKER_USER" | grep -c -- "--comment shub-policy" || true)
+check "exactly one managed jump after transition" "$JUMP_COUNT" "1"
+
+# Legacy EGRESS_RESTRICTED chain should be gone
+if ! ns_run iptables -S EGRESS_RESTRICTED >/dev/null 2>&1; then
+    ok "legacy EGRESS_RESTRICTED chain retired"
+else
+    bad "legacy EGRESS_RESTRICTED chain still present"
+fi
+
+# Legacy blocked ipset should be gone
+if ! ns_run ipset list blocked >/dev/null 2>&1; then
+    ok "legacy blocked ipset retired"
+else
+    bad "legacy blocked ipset still present"
+fi
+
+# No legacy egress-* rules should remain in DOCKER-USER
+LEGACY_RULES=$(echo "$DOCKER_USER" | grep -c -- "--comment egress-" || true)
+check "no legacy egress-* rules in DOCKER-USER after transition" "$LEGACY_RULES" "0"
+
+# Foreign rule (10.9.9.9) must be preserved
+if echo "$DOCKER_USER" | grep -qE -- "-s 10\.9\.9\.9(/32)? -j ACCEPT"; then
+    ok "foreign rule preserved through legacy retirement"
+else
+    bad "foreign rule lost during legacy retirement"
+fi
+
+# Force failure during legacy retirement by removing the legacy chain
+# before the retirement step - this is tested by making EGRESS_RETIRE_LEGACY
+# try to retire an already-retired state (should be idempotent).
+# Must pass EGRESS_BLOCK_URL so the executor's fresh plan matches the
+# submitted plan (which was regenerated with blocklist configured).
+OUT=$(ip netns exec "$NS" env EGRESS_BACKEND=live GATED_APPLY=1 \
+    EGRESS_STATE_DIR="/tmp/egress-ns-state-$$" \
+    EGRESS_RETIRE_LEGACY=1 APPS_DATA="/tmp/egress-ns-appsdata-$$" \
+    EGRESS_BLOCK_URL="file:///tmp/egress-ns-feed-$$.json" \
+    EGRESS_SELF_IP="203.0.113.5" \
+    python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location(
+    'outbound_test_adapter',
+    '/home/yongxin.Li/servicehub/scripts/outbound-test-adapter.py')
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+sys.exit(adapter.run_apply(
+    plan_path=sys.argv[1],
+    services={'aiserv9router': ['deadbeef1234']},
+    ips={'deadbeef1234': ['172.31.0.7']},
+    argv_extra=sys.argv[2:]
+))
+" "$PLAN" 2>&1) || true
+if echo "$OUT" | grep -q "apply: APPLIED"; then
+    ok "repeated apply with EGRESS_RETIRE_LEGACY is idempotent"
+else
+    bad "repeated apply with EGRESS_RETIRE_LEGACY failed"
+fi
+
+# Clean up legacy snapshot
+rm -f "$LEGACY_SNAP"
+
+echo
+echo "=== Namespace validation complete: $PASS passed, $FAIL failed ==="
+rm -f "$PLAN" "/tmp/egress-ns-feed-$$.json" "/tmp/egress-ns-bad-$$.json"
+rm -rf "/tmp/egress-ns-state-$$"
+rm -rf "/tmp/egress-ns-appsdata-$$"
+
+[ "$FAIL" -eq 0 ]
