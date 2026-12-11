@@ -92,9 +92,7 @@ services:
             args:
                 - IMAGE_TAG=${CLOUD_TAG}
         depends_on:
-            infraauth:
-                condition: service_healthy
-            routetraefik:
+            webappwpress:
                 condition: service_healthy
             webappocisinit:
                 condition: service_completed_successfully

@@ -21,8 +21,6 @@ services:
         depends_on:
             inframariadb:
                 condition: service_healthy
-            infraauth:
-                condition: service_healthy
         environment:
             - TZ=${TIME_ZONE}
             - USER_UID=1000
@@ -123,10 +121,10 @@ services:
             # Host-mode job workspace.
             - ${APPS_DATA}/devops/forgejo/workspace:/workspace
 
-    codeagent:
+    devopscodeagent:
         build:
             context: ../shared/codeagent/
-        container_name: codeagent
+        container_name: devopscodeagent
         environment:
             - TZ=${TIME_ZONE}
             - NODE_ENV=development
@@ -143,7 +141,7 @@ services:
             - ANTHROPIC_SMALL_FAST_MODEL=hermes
             # Telemetry & Privacy Restrictions
             - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-        image: codeagent:latest
+        image: devopscodeagent:latest
         ports:
             - 32399:32399
         restart: unless-stopped
@@ -156,4 +154,4 @@ services:
             # Keys live outside the home so a fresh/recreated home still authenticates
             - ~/.ssh/authorized_keys:/mnt/authorized_keys:ro
             # Persistent home: ~/.claude, ~/.claude.json, git config, shell history
-            - ${APPS_DATA}/devops/development:/home/agent
+            - ${APPS_DATA}/devops/codeagent:/home/agent
