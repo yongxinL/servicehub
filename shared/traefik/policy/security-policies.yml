@@ -1,0 +1,229 @@
+# ServiceHub Unified Security Policy
+# ============================================================
+# Human-edited tracked default. The runtime authoritative copy is at
+# ${APPS_DATA}/shared/gateway/security-policies.yml (operator-managed).
+#
+# Version 1 schema. Changes require owner approval.
+#
+# Schema v1 notes:
+#   - inbound router paths are constrained data (exact/prefix lists), not
+#     arbitrary Traefik rule expressions
+#   - middleware of type "ref" is a reference to a tracked static middleware
+#     and is emitted as "<name>@file" only; it produces no local definition
+#   - inbound and outbound are separate namespaces: inbound exposure is never
+#     inferred from an outbound policy (and the other way round)
+# ============================================================
+version: 1
+
+settings:
+  # Network family for outbound policy (ipv4 only for this phase)
+  network_family: ipv4
+  # Block apply operations when Docker IPv6 cannot be proven disabled
+  require_docker_ipv6_disabled: true
+  # Apply outbound policy only to currently running containers
+  apply_to: running_containers
+
+# ============================================================
+# Inbound policy (Traefik dynamic configuration)
+# ============================================================
+inbound:
+  # Middleware definitions and references used by the routers below.
+  middlewares:
+    # Administrative IP allowlist (sourced from TRUSTED_IP at runtime)
+    admin-allowlist:
+      type: ipAllowList
+      source: TRUSTED_IP
+      description: "Administrative client allowlist (Grafana, Traefik dashboard, 9Router UI)"
+
+    # HTTP Basic Auth (sourced from TRAEFIK_BAAUTH at runtime)
+    dashboard-basicauth:
+      type: basicAuth
+      source: TRAEFIK_BAAUTH
+      description: "Traefik dashboard Basic Auth"
+
+    # Unauthenticated dashboard access is redirected to the configured target.
+    # UNTRUSTED_REDIRECT_URL defaults to https://www.${DOMAIN_NAME} in env.example.
+    dashboard-login-redirect:
+      type: redirectRegex
+      regex: "^https?://.*"
+      replacement: "${UNTRUSTED_REDIRECT_URL}"
+      permanent: false
+      description: "Unauthenticated Traefik dashboard access redirects to the configured target"
+
+    # 9Router /v1 API rate limit — reference to the tracked static middleware
+    # (shared/traefik/advanced/middlewares-security.yml). The live
+    # routeniner-* names are kept until the cutover: they are not renamed for
+    # consistency, only referenced.
+    routeniner-api-ratelimit:
+      type: ref
+      name: routeniner-api-ratelimit
+      description: "Tracked 9Router API rate limit (100/min, burst 30)"
+
+    # 9Router UI rate limit — reference to the tracked static middleware.
+    routeniner-ui-ratelimit:
+      type: ref
+      name: routeniner-ui-ratelimit
+      description: "Tracked 9Router UI rate limit (5/s, burst 10)"
+
+    # Tracked static middleware references (defined in
+    # shared/traefik/advanced/middlewares-security.yml). These produce no
+    # local definition — only "<name>@file" in the router middleware list.
+    secure-chain:
+      type: ref
+      name: secure-chain
+      description: "Security headers + baseline rate limit"
+
+    dashboard-auth-ratelimit:
+      type: ref
+      name: dashboard-auth-ratelimit
+      description: "Traefik dashboard auth rate limit"
+
+    grafana-login-ratelimit:
+      type: ref
+      name: grafana-login-ratelimit
+      description: "Grafana login rate limit"
+
+  # Router definitions (each generates a Traefik router)
+  routers:
+    # Grafana — administrative access.
+    # NOTE: Grafana currently also has a Docker-label router
+    # (obsvcegrafana in compose/obsvce.yml). The compiler detects that
+    # duplication and defers this router to the Docker provider, so the two
+    # providers are never active at the same time. The Compose label stays
+    # authoritative until a separate, approved cutover.
+    grafana:
+      class: protected
+      host_env: OBSERVABILITY_DOMAIN
+      service: obsvcegrafana@docker
+      entry_points: [websecure]
+      priority: 300
+      tls: true
+      middlewares:
+        - secure-chain
+        - admin-allowlist
+        - grafana-login-ratelimit
+      app_auth: true
+      required: true
+      description: "Grafana — IP allowlist + Grafana authentication"
+
+    # Traefik dashboard — administrative access
+    traefik-dashboard:
+      class: protected
+      host_env: TRAEFIK_DOMAIN
+      service: api@internal
+      entry_points: [websecure]
+      priority: 300
+      tls: true
+      middlewares:
+        - secure-chain
+        - admin-allowlist
+        - dashboard-basicauth
+        - dashboard-auth-ratelimit
+      required: true
+      description: "Traefik dashboard — IP allowlist + Basic Auth"
+
+    # Traefik dashboard — unauthenticated visitors are redirected to the
+    # identity provider instead of being refused.
+    traefik-dashboard-untrusted:
+      class: public
+      host_env: TRAEFIK_DOMAIN
+      service: api@internal
+      entry_points: [websecure]
+      priority: 100
+      tls: true
+      middlewares:
+        - secure-chain
+        - dashboard-login-redirect
+        - dashboard-auth-ratelimit
+      required: true
+      description: "Traefik dashboard — redirect to the identity provider"
+
+    # 9Router UI — administrative access with native login
+    # No Traefik Basic Auth — 9Router native login enforced by REQUIRE_API_KEY=true
+    aiserv9router-dashboard:
+      class: protected
+      host_env: ROUTE9_DOMAIN
+      service: aiserv9router@docker
+      entry_points: [websecure]
+      priority: 100
+      tls: true
+      middlewares:
+        - secure-chain
+        - admin-allowlist
+        - routeniner-ui-ratelimit
+      app_auth: true
+      required: false
+      proxy_basicauth: false
+      description: "9Router UI — IP allowlist + native login (no Traefik Basic Auth)"
+
+    # 9Router /v1 API — public HTTPS, API key in application
+    aiserv9router-api:
+      class: public
+      host_env: ROUTE9_DOMAIN
+      paths:
+        exact:
+          - /v1
+        prefix:
+          - /v1/
+      service: aiserv9router@docker
+      entry_points: [websecure]
+      priority: 200
+      tls: true
+      middlewares:
+        - secure-chain
+        - routeniner-api-ratelimit
+      app_auth: true
+      auth_type: api_key
+      required: false
+      description: "9Router API — public /v1, Bearer API key in app (REQUIRE_API_KEY=true)"
+
+# ============================================================
+# Outbound policy (Docker egress via iptables/ipset)
+# ============================================================
+outbound:
+  # Global blocklist (populated by blocked-refresh from EGRESS_BLOCK_URL)
+  global:
+    blocklist:
+      source_env: EGRESS_BLOCK_URL
+      description: "Global blocked CIDRs applied to all containers"
+
+  # Time-boxed exceptions.
+  #
+  # Every entry MUST carry an explicit expiry (ISO 8601, UTC). An expired
+  # entry is dropped from the plan and reported; it is never carried forward
+  # silently. This is an intentional difference from the legacy firewall.sh
+  # `allow` command, which installs a non-expiring iptables rule that only
+  # disappears on revoke, `remove` or a host reboot.
+  exceptions: []
+
+  # Per-service policy
+  services:
+    # WordPress — full internet minus global block
+    webappwpress:
+      policy: internet
+      required: true
+      description: "WordPress — internet for core/plugin updates, feeds, email"
+
+    # Confluence — restricted to RFC1918 + host public IP (hairpin)
+    webappconf:
+      policy: restricted
+      required: false
+      description: "Confluence — restricted to private + host public IP"
+
+    # ForgeJo runner — legacy semantics are a standing domain exception only.
+    # The legacy line is "devopsrunner allow-domain data.forgejo.org" with no
+    # base policy, so no base policy is asserted here. The exception is
+    # installed at the top of the DOCKER-USER chain, above the global block.
+    devopsrunner:
+      required: false
+      allow_domains:
+        - data.forgejo.org
+      description: "ForgeJo runner — standing allow for ForgeJo action downloads"
+
+    # oCIS (ownCloud Infinite Scale) — no service-specific legacy policy.
+    # The legacy egress-policies.conf has no entry for webappocis; it receives
+    # only the global blocklist. Do not infer restricted or internet from Confluence.
+    # webappocis: no service-specific candidate policy; global block still applies
+
+# WordPress and Keystone OIDC remain in Compose labels. They are public with
+# path-specific rate limits only and are not represented here yet.

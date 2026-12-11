@@ -4,7 +4,7 @@
 
 ## Overview
 
-[Open WebUI](https://docs.openwebui.com/) is a web-based interface for interacting with Large Language Models. It is defined by the `aiservowui` service in [`compose/aiserv.yml`](../../../compose/aiserv.yml) and built from [`shared/openwebui/Dockerfile`](../../../shared/openwebui/Dockerfile) (`FROM ghcr.io/open-webui/open-webui:main`). It can connect to the [LiteLLM proxy](litellm.md) or directly to a [Hermes Agent](hermesagent.md) gateway as an OpenAI-compatible endpoint. Per [ADR-009](../../architecture/adr/ADR-009-rescope-oci-deployment-and-harden-platform-boundaries.md) Open WebUI runs on local infrastructure with the rest of the AI platform and is not deployed to OCI.
+[Open WebUI](https://docs.openwebui.com/) is a web-based interface for interacting with Large Language Models. It is defined by the `aiservowui` service in [`compose/aiserv.yml`](../../../compose/aiserv.yml) and built from [`shared/openwebui/Dockerfile`](../../../shared/openwebui/Dockerfile) (`FROM ghcr.io/open-webui/open-webui:main`). It can connect to the [9Router gateway](niner.md) or directly to a [Hermes Agent](hermesagent.md) gateway as an OpenAI-compatible endpoint. Per [ADR-009](../../architecture/adr/ADR-009-rescope-oci-deployment-and-harden-platform-boundaries.md) Open WebUI runs on local infrastructure with the rest of the AI platform and is not deployed to OCI.
 
 ## Service details
 
@@ -30,10 +30,10 @@ Add a connection in Open WebUI → **Settings → Connections**:
 
 | Target | API base URL | API key |
 |---|---|---|
-| LiteLLM proxy | `http://aiservlitellm:12380/v1` | `${AIGATE_API_KEY}` |
+| 9Router gateway | `http://aiserv9router:20128/v1` | `${AIGATE_API_KEY}` |
 | Hermes gateway | `http://aiservhermes:12330/v1` | `${AIGATE_API_KEY}` |
 
-When pointed at LiteLLM, requests use the `hermes` virtual model and are routed automatically by [`smartrouter.py`](litellm.md). Pointing at a Hermes gateway talks to that user's agent directly.
+When pointed at 9Router, requests use the gateway's model aliases and are routed automatically by 9Router. Pointing at a Hermes gateway talks to that user's agent directly.
 
 ## Data & persistence
 
@@ -59,6 +59,6 @@ docker compose logs -f aiservowui
 
 ## See also
 
-- [LiteLLM Proxy](litellm.md) — unified LLM endpoint
+- [9Router](niner.md) — canonical ServiceHub AI gateway (ADR-011)
 - [Hermes Agent](hermesagent.md) — agent workspaces and gateway
 - [Root README — AI Agent Platform](../../../README.md#ai-agent-platform-aiserv)

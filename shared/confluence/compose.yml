@@ -80,5 +80,10 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/webapp/confluence:/var/atlassian/application-data/confluence

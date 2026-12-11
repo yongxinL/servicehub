@@ -4,13 +4,21 @@ project_code: SVCHUB
 document_type: RUNBOOK
 document_id: RUNBOOK-ADR-012-OWNER-VALIDATION
 title: ADR-012 Owner Validation Checklist — WordPress and Keystone OIDC Migration
+<<<<<<< HEAD
 version: "1.1"
+=======
+version: "1.0"
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 status: Planned
 lifecycle_stage: Operations
 owner: George Li
 maintainer: George Li
 created: 2026-12-03
+<<<<<<< HEAD
 updated: 2026-12-04
+=======
+updated: 2026-12-03
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 tags:
   - servicehub
   - runbook
@@ -35,7 +43,11 @@ related_documents:
 
 This runbook is the single authoritative owner validation checklist for the ADR-012 migration:
 
+<<<<<<< HEAD
 > **WordPress as the default ServiceHub homepage, Keystone OIDC as the proposed identity provider, MariaDB for WordPress/Keystone, PostgreSQL for Forgejo.**
+=======
+> **WordPress as the default ServiceHub homepage, Keystone OIDC as the proposed identity provider, MariaDB for WordPress/Keystone, PostgreSQL retained for Forgejo.**
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 
 It records the automated Phase 4 evidence already obtained and defines the interactive owner tests required before Forgejo or oCIS OIDC cutover.
 
@@ -59,6 +71,7 @@ This runbook closes the automated Phase 4 scope **without** authorising Forgejo 
 
 ---
 
+<<<<<<< HEAD
 ## Merge Status
 
 The ADR-012 foundation is ready for merge as a staged foundation. Relying-party cutovers are separate phases.
@@ -72,6 +85,8 @@ The owner may merge the foundation without authorising relying-party cutover.
 
 ---
 
+=======
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 ## Record of Automated Phase 4 Evidence
 
 The following automated validations have been completed and recorded in the commit history. They are **not** re-tests for the owner; they are the evidence baseline.
@@ -149,11 +164,39 @@ This is **not** validated email ownership. It is a plugin behaviour the owner mu
 | HTTPS mandatory | Traefik terminates TLS |
 | PHP execution in uploads blocked | nginx `deny all` on `/wp-content/uploads/.*\.php$` |
 | Dotfiles remain blocked | nginx `location ~ /\.` denies all other dot-prefixed paths |
+<<<<<<< HEAD
 | Dedicated WordPress MariaDB account | `svc_wordpress` (least-privilege grants only) |
 | MariaDB admin credentials absent from WordPress container | `DB_ADMIN_*` not in `webappwpress` environment |
 | Health check validates PHP + MariaDB + WP schema | `php /usr/local/bin/healthcheck.php` |
 | WordPress egress supports update endpoints | `internet` policy allows `api.wordpress.org`, `downloads.wordpress.org` |
 
+=======
+| XML-RPC blocked | nginx `location = /xmlrpc.php { deny all; }` |
+| WordPress uses existing MariaDB admin account | `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` from runtime `.env` |
+| Health check validates PHP + MariaDB + WP schema | `php /usr/local/bin/healthcheck.php` |
+| WordPress egress supports update endpoints | `internet` policy allows `api.wordpress.org`, `downloads.wordpress.org` |
+
+### Web-Access Hardening (this task)
+
+| Control | Status |
+|---------|--------|
+| WordPress/Keystone public access (no IP allowlist, no Basic Auth) | Intact — owner decision; verified by `scripts/keystone-check.sh` |
+| WordPress login rate limit | Traefik `wp-login-ratelimit` 5/s burst 15 on `/wp-login.php*` |
+| Keystone token endpoint rate limit | Traefik `keystone-token-ratelimit` 10/s burst 20 on `/oauth/token` |
+| Grafana login rate limit | Traefik `grafana-login-ratelimit` 5/s burst 15 on `/login` (behind `grafana-allowlist`) |
+| Traefik dashboard auth rate limit | Traefik `dashboard-auth-ratelimit` 5/s burst 10 (behind IP allowlist + Basic Auth) |
+| 9Router API rate limit | Traefik `routeniner-api-ratelimit` 100/min burst 30 on `/v1` (no allowlist, no Basic Auth) |
+| 9Router UI rate limit | Traefik `routeniner-ui-ratelimit` 5/s burst 10 (behind IP allowlist + Basic Auth) |
+| Grafana strong password policy | `GF_AUTH_BASIC_PASSWORD_POLICY=true` (min 12 chars, upper/lower/number/special for new/changed) |
+| Security headers (Traefik `secure-headers`) | HSTS 180d, nosniff, strict-origin-when-cross-origin, SAMEORIGIN, restrictive Permissions-Policy; no `includeSubDomains` |
+| CSP | Deferred — no report collector |
+| WordPress admin IP restriction | Pattern exists (`wp-admin-allowlist`), **disabled by default**; do not enable without testing |
+| Docker log rotation | All services: `json-file` 10 MB × 5 files |
+| Container grace period | WordPress, Grafana, Traefik, MariaDB: `stop_grace_period: 60s` |
+| Request size limit | Keystone token endpoint: 64 KB at nginx; WordPress login inherits global 768 MB (residual risk, documented) |
+| Client-IP source | Direct remote address (Internet -> Traefik; no upstream proxy, no X-Forwarded-For trust) |
+
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 ### Security Suite Status
 
 > **Wordfence Free is the recommended pilot suite.**
@@ -306,14 +349,22 @@ Because no end-session endpoint is advertised:
 
 ---
 
+<<<<<<< HEAD
 ## Foundation Merge Decision
 
 ```text
 [ ] ACCEPT FOUNDATION FOR MERGE
+=======
+## Final Phase 4 Owner Decision
+
+```text
+[ ] ACCEPT PHASE 4 MANUAL VALIDATION
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 [ ] REQUEST CHANGES
 [ ] DEFER
 ```
 
+<<<<<<< HEAD
 ---
 
 ## Identity Cutover Decision
@@ -324,6 +375,14 @@ Because no end-session endpoint is advertised:
 
 The owner may merge the foundation without authorising relying-party cutover.
 
+=======
+**State explicitly:**
+
+```text
+Forgejo and oCIS migration must not begin until the owner records acceptance.
+```
+
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 ---
 
 ## Phase Closure Status
@@ -342,6 +401,7 @@ This closes the automated Phase 4 scope without authorising Forgejo or oCIS cuto
 
 ---
 
+<<<<<<< HEAD
 ## Post-Merge Tracking
 
 The following phases remain after foundation merge:
@@ -360,6 +420,8 @@ The following phases remain after foundation merge:
 
 ---
 
+=======
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 ## Rollback References
 
 | Scenario | Rollback Action |

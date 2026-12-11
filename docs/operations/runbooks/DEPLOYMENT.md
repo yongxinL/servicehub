@@ -39,7 +39,10 @@ The Forgejo Actions workflow at [`61-deploy.yml`](../../../.forgejo/workflows/61
 3. Checks out the chosen branch in the runner (fully qualified `actions/checkout` URL) and decrypts git-crypt files (e.g. staging certs) in the checkout; a missing or wrong `GIT_CRYPT_KEY` aborts before any sync
 4. Syncs the working tree to the deploy path with `rsync --delete` — the target keeps no `.git`, and repository-only files (`.git`, `.git-crypt`, `.gitignore`, `.gitattributes`, `.forgejo/`, `AGENTS.md`, `docs/`) are excluded while `.env` and generated files are protected from deletion
 5. Restores `.env` from the `*_B64ENC_ENVS` secret only when `.env` is missing on the server (bootstrap-only; an existing file is never overwritten)
-6. Runs `scripts/setup.sh` to merge any new variables from `env.example` into `.env`
+6. Runs `scripts/setup.sh` to merge any new variables from `env.example` into `.env`,
+   seed runtime files, and regenerate Traefik admin rules from `.env`.
+   Does **not** apply firewall rules (see [SECURITY-REFRESH](SECURITY-REFRESH.md)
+   for the operator workflow that does).
 7. On production only, restores `acme.json` from the `*_B64ENC_ACME` secret only when it is missing on the server (bootstrap-only)
 8. Runs `docker compose up -d --build --no-deps <service>` on the remote (`all` expands to the fixed app allowlist — `webappwpress`, `webappocis` — with `webappocisinit` first (mailsvstalwart/mailsvbulwark excluded; OCI blocks port 25); `aiserv*` is local-only and `obsvce*` is deployed manually). `webappconf` is an explicit optional Confluence rollback target and is never part of `all`
 

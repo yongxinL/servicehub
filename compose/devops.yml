@@ -19,9 +19,7 @@ services:
             args:
                 - IMAGE_TAG=${SOURCECODE_TAG}
         depends_on:
-            infrapgsql:
-                condition: service_healthy
-            infraauth:
+            inframariadb:
                 condition: service_healthy
         environment:
             - TZ=${TIME_ZONE}
@@ -31,11 +29,12 @@ services:
             - FORGEJO__server__ROOT_URL=https://${SOURCECODE_DOMAIN}/
             # SSH port is not published; advertise HTTPS clone URLs only
             - FORGEJO__server__DISABLE_SSH=true
-            - FORGEJO__database__DB_TYPE=postgres
-            - FORGEJO__database__HOST=${POSTGRES_HOST}:${POSTGRES_PORT}
+            - FORGEJO__database__DB_TYPE=mysql
+            - FORGEJO__database__HOST=${MARIADB_HOST}:${MARIADB_PORT}
             - FORGEJO__database__NAME=${SOURCECODE_DBNAME}
             - FORGEJO__database__USER=${DB_ADMIN_USER}
             - FORGEJO__database__PASSWD=${DB_ADMIN_PASSWORD}
+            - FORGEJO__database__SSL_MODE=disable
             - FORGEJO__openid__ENABLE_OPENID_SIGNIN=false
             - FORGEJO__openid__ENABLE_OPENID_SIGNUP=false
             - FORGEJO__actions__ENABLED=true
@@ -69,6 +68,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/devops/forgejo/data:/data
 
@@ -104,6 +108,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             # Version-controlled runtime configuration.
             - ../shared/forgejo/actions/config.yml:/etc/forgejo-runner/config.yml:ro
@@ -112,10 +121,10 @@ services:
             # Host-mode job workspace.
             - ${APPS_DATA}/devops/forgejo/workspace:/workspace
 
-    codeagent:
+    devopscodeagent:
         build:
             context: ../shared/codeagent/
-        container_name: codeagent
+        container_name: devopscodeagent
         environment:
             - TZ=${TIME_ZONE}
             - NODE_ENV=development
@@ -132,12 +141,17 @@ services:
             - ANTHROPIC_SMALL_FAST_MODEL=hermes
             # Telemetry & Privacy Restrictions
             - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-        image: codeagent:latest
+        image: devopscodeagent:latest
         ports:
             - 32399:32399
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             # Keys live outside the home so a fresh/recreated home still authenticates
             - ~/.ssh/authorized_keys:/mnt/authorized_keys:ro
             # Persistent home: ~/.claude, ~/.claude.json, git config, shell history
-            - ${APPS_DATA}/devops/development:/home/agent
+            - ${APPS_DATA}/devops/codeagent:/home/agent

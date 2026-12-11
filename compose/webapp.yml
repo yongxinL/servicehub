@@ -53,6 +53,7 @@ services:
             retries: 5
             timeout: 10s
         image: webappwpress:latest
+        stop_grace_period: 60s
         labels:
             # Enable Traefik for this container
             - "traefik.enable=true"
@@ -68,9 +69,34 @@ services:
             - "traefik.http.routers.webappwpress.tls=true"
             # Use Let's Encrypt for certificate management or Self-signed certificate
             - "traefik.http.routers.webappwpress.tls.certresolver=${CERTRESOLVER}"
+            # Path-specific router for WordPress login (priority higher than main router).
+            # The rule MUST keep the PathPrefix: a host-only rule at priority 1000
+            # would shadow the main router for the whole site, not just the login path.
+            # Keystone OIDC redirects unauthenticated users to /wp-login.php — MUST stay public.
+            - "traefik.http.routers.webappwpress-login.rule=(Host(`${WORKSPACE_DOMAIN}`) || Host(`${DOMAIN_NAME}`)) && PathPrefix(`/wp-login.php`)"
+            - "traefik.http.routers.webappwpress-login.entrypoints=websecure"
+            - "traefik.http.routers.webappwpress-login.service=webappwpress"
+            - "traefik.http.routers.webappwpress-login.middlewares=secure-headers@file,wp-login-ratelimit@file"
+            - "traefik.http.routers.webappwpress-login.tls=true"
+            - "traefik.http.routers.webappwpress-login.tls.certresolver=${CERTRESOLVER}"
+            - "traefik.http.routers.webappwpress-login.priority=1000"
+            # Path-specific router for the Keystone OIDC token endpoint.
+            # Must stay public for relying parties (Forgejo, oCIS) and mobile clients.
+            - "traefik.http.routers.webappwpress-keystone-token.rule=(Host(`${WORKSPACE_DOMAIN}`) || Host(`${DOMAIN_NAME}`)) && PathPrefix(`/wenisch-tech/keystone-oidc/oauth/token`)"
+            - "traefik.http.routers.webappwpress-keystone-token.entrypoints=websecure"
+            - "traefik.http.routers.webappwpress-keystone-token.service=webappwpress"
+            - "traefik.http.routers.webappwpress-keystone-token.middlewares=secure-headers@file,keystone-token-ratelimit@file"
+            - "traefik.http.routers.webappwpress-keystone-token.tls=true"
+            - "traefik.http.routers.webappwpress-keystone-token.tls.certresolver=${CERTRESOLVER}"
+            - "traefik.http.routers.webappwpress-keystone-token.priority=900"
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/webapp/wordpress:/var/www/html
 
@@ -95,9 +121,7 @@ services:
             args:
                 - IMAGE_TAG=${CLOUD_TAG}
         depends_on:
-            infraauth:
-                condition: service_healthy
-            routetraefik:
+            webappwpress:
                 condition: service_healthy
             webappocisinit:
                 condition: service_completed_successfully
@@ -152,6 +176,11 @@ services:
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/webapp/ocis/config:/etc/ocis
             - ${APPS_DATA}/webapp/ocis/data:/var/lib/ocis

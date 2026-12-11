@@ -97,7 +97,7 @@ Start with read-only diagnostics. Do not paste resolved Compose output, environm
 
 **Escalation:** Escalate immediately if privacy-sensitive content reaches a cloud provider contrary to policy.
 
-**Related documents:** [Smart router](../../shared/litellm/smartrouter.py), [AI test cases](../testing/TEST-001-platform-baseline-validation.md).
+**Related documents:** [9Router gateway](../operations/services/niner.md), [AI test cases](../testing/TEST-001-platform-baseline-validation.md).
 
 ## Grafana Data Missing
 

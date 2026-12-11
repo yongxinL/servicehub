@@ -7,6 +7,9 @@
 #
 # `rate-limit` caps requests per client IP (average/period/burst); it blunts
 # credential-stuffing against every login page at once.
+# ServiceHub traffic reaches Traefik directly (Internet -> Traefik). No
+# sourceCriterion/ipStrategy is configured, so rate limiting uses the
+# request's direct remote address.
 # `secure-headers` sends HSTS and hides implementation details. Do NOT add
 # CSP here — it breaks inline-script apps (Confluence, Open WebUI).
 # Docs: docs/operations/services/traefik.md#security-middlewares
@@ -16,21 +19,69 @@ http:
     middlewares:
         secure-headers:
             headers:
-                stsSeconds: 15552000          # HSTS: 180 days
-                stsIncludeSubdomains: true
+                stsSeconds: 15552000          # HSTS: 180 days (no includeSubdomains until all subdomains verified)
+                stsIncludeSubdomains: false
                 contentTypeNosniff: true      # X-Content-Type-Options: nosniff
-                referrerPolicy: same-origin
+                referrerPolicy: strict-origin-when-cross-origin
                 customFrameOptionsValue: SAMEORIGIN
                 browserXssFilter: true
                 customResponseHeaders:
                     Server: ""
                     X-Powered-By: ""
+                permissionsPolicy: "accelerometer=(), autoplay=(), camera=(), cross-origin-isolated=(), display-capture=(), document-domain=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), web-share=(), xr-spatial-tracking=()"
 
         rate-limit:
             rateLimit:
                 average: 20                   # requests per second, per client IP
                 period: 1s
                 burst: 50                     # short spikes above the average
+
+        # Path-specific rate limiters for sensitive endpoints (applied via router labels)
+        # These are independent buckets from the global rate-limit.
+        wp-login-ratelimit:
+            rateLimit:
+                average: 5                    # 5 req/s sustained
+                period: 1s
+                burst: 15                     # brief bursts for normal login
+
+        keystone-token-ratelimit:
+            rateLimit:
+                average: 10                   # token endpoint needs slightly higher
+                period: 1s
+                burst: 20
+
+        dashboard-auth-ratelimit:
+            rateLimit:
+                average: 5                    # Basic Auth challenges
+                period: 1s
+                burst: 10
+
+        grafana-login-ratelimit:
+            rateLimit:
+                average: 5
+                period: 1s
+                burst: 15
+
+        # 9Router API rate limit: 100 requests per minute, burst 30
+        # ServiceHub traffic reaches Traefik directly (Internet -> Traefik). No
+        # sourceCriterion/ipStrategy is configured, so rate limiting uses the
+        # request's direct remote address. Clients behind the same NAT share
+        # one IP bucket. If legitimate agentic workloads receive 429 responses,
+        # the documented next candidate is 180/min burst 60 (after evidence).
+        routeniner-api-ratelimit:
+            rateLimit:
+                average: 100                   # requests per minute
+                period: 1m
+                burst: 30                      # burst allowance
+
+        # 9Router UI rate limit: conservative limit for Basic Auth + native login
+        # Applied to the UI catch-all router. If normal page loads are throttled,
+        # consider login-specific throttling instead (requires known login paths).
+        routeniner-ui-ratelimit:
+            rateLimit:
+                average: 5                     # requests per second
+                period: 1s
+                burst: 10
 
         # Convenience chain so routers only list one middleware.
         secure-chain:

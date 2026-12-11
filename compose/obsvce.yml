@@ -20,6 +20,11 @@ services:
         ports:
             - "127.0.0.1:8428:8428" # HTTP API - host-side checks only; Alloy uses the internal Docker network
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/victoriametrics:/storage
 
@@ -37,6 +42,11 @@ services:
         ports:
             - "127.0.0.1:9428:9428" # HTTP API - host-side checks only; Alloy uses the internal Docker network
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/victorialogs:/vlogs
 
@@ -114,6 +124,11 @@ services:
             - subnet
         privileged: true
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ../shared/grafana/geoip/GeoLite2-City.mmdb:/geoip/GeoLite2-City.mmdb:ro # GeoLite2 City database for GeoIP enrichment
             - ../shared/grafana/alloy:/etc/alloy:ro # Alloy config files
@@ -151,6 +166,9 @@ services:
             # Loki-only, Traces Drilldown needs a Tempo datasource (none exists, OCI APM off).
             # Metrics Drilldown stays enabled (VictoriaMetrics is Prometheus-compatible).
             - GF_PLUGINS_DISABLE_PLUGINS=grafana-lokiexplore-app,grafana-exploretraces-app
+            # Strong password policy for built-in auth (min 12 chars, upper, lower, number, special).
+            # Existing non-compliant passwords remain valid until next change.
+            - GF_AUTH_BASIC_PASSWORD_POLICY=true
         healthcheck:
             test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1" ]
             interval: 30s
@@ -158,6 +176,7 @@ services:
             retries: 5
             start_period: 30s
         image: obsvcegrafana:latest
+        stop_grace_period: 60s
         labels:
             - "traefik.enable=true"
             - "traefik.http.routers.obsvcegrafana.entrypoints=websecure"
@@ -166,9 +185,25 @@ services:
             - "traefik.http.routers.obsvcegrafana.tls.certresolver=${CERTRESOLVER}"
             - "traefik.http.routers.obsvcegrafana.middlewares=secure-chain@file,grafana-allowlist@file"
             - "traefik.http.services.obsvcegrafana.loadbalancer.server.port=3000"
+            # Path-specific router for Grafana login (applies grafana-login-ratelimit)
+            # Priority higher than main router so login path matches first.
+            # PathPrefix restricts this to /login only; without it the high-priority
+            # router would shadow the main Grafana router for the entire host.
+            - "traefik.http.routers.obsvcegrafana-login.rule=Host(`${OBSERVABILITY_DOMAIN}`) && PathPrefix(`/login`)"
+            - "traefik.http.routers.obsvcegrafana-login.entrypoints=websecure"
+            - "traefik.http.routers.obsvcegrafana-login.service=obsvcegrafana"
+            - "traefik.http.routers.obsvcegrafana-login.middlewares=secure-headers@file,grafana-allowlist@file,grafana-login-ratelimit@file"
+            - "traefik.http.routers.obsvcegrafana-login.tls=true"
+            - "traefik.http.routers.obsvcegrafana-login.tls.certresolver=${CERTRESOLVER}"
+            - "traefik.http.routers.obsvcegrafana-login.priority=1000"
         networks:
             - subnet
         restart: unless-stopped
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "5"
         volumes:
             - ${APPS_DATA}/obsvce/grafana:/var/lib/grafana
             - ../shared/grafana/provisioning:/etc/grafana/provisioning:ro

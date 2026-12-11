@@ -35,7 +35,7 @@ Project-specific service guides cover build, configuration, and setup. Each guid
 - [Forgejo](forgejo.md) — source control host and Actions runner.
 - [Grafana](grafana.md) — dashboards for metrics and logs.
 - [Hermes Agent](hermesagent.md) — single shared agent workspace and gateway.
-- [LiteLLM Proxy](litellm.md) — unified LLM endpoint and complexity router.
+- [9Router](niner.md) — canonical ServiceHub AI gateway (ADR-011).
 - [llama.cpp Chat Inference](llamacpp.md) — local Gemma inference tier.
 - [MariaDB](mariadb.md) — MySQL-compatible database.
 - [oCIS](owncloud.md) — ownCloud Infinite Scale cloud drive.

@@ -26,11 +26,14 @@
 |---|---|
 | Ingress allowlist source | `TRUSTED_IP` (Traefik `grafana-allowlist@file` middleware on the `websecure` router) |
 | Grafana authentication | Built-in Grafana auth (`GF_SECURITY_ADMIN_USER` / `GF_SECURITY_ADMIN_PASSWORD`) |
+| Password policy | Strong (`GF_AUTH_BASIC_PASSWORD_POLICY=true`: min 12 chars, upper/lower/number/special for new/changed passwords) |
+| Login rate limit | Traefik `grafana-login-ratelimit@file` on the `/login` router (5 req/s, burst 15, per client IP) |
 | Authentik forward auth | **Not used for Grafana** (removed in Stage 5) |
 | Anonymous access | Disabled (`GF_USERS_ALLOW_SIGN_UP=false`; auth required) |
+| OIDC/Keystone migration | **Not planned** — Grafana stays on built-in auth (ADR-012 decision 9) |
 | Separate Grafana CIDR variable | **Absent** — no `GRAFANA_ALLOWED_CIDRS` exists in compose or `.env` |
 
-Requests from sources outside the `TRUSTED_IP` allowlist receive a Traefik 403 before Grafana is reached. The allowlist is not evidence of Grafana-side authorization: Grafana still requires login after the network gate.
+Requests from sources outside the `TRUSTED_IP` allowlist receive a Traefik 403 before Grafana is reached. The allowlist is not evidence of Grafana-side authorization: Grafana still requires login after the network gate — this is deliberate defence in depth (network gate + application auth), not a redundant pair to collapse.
 
 ## Configuration
 
@@ -51,6 +54,7 @@ Grafana settings applied by the compose file:
 | `GF_USERS_ALLOW_SIGN_UP` | `false` | No self-registration |
 | `GF_INSTALL_PLUGINS` | `victoriametrics-logs-datasource` | Logs datasource |
 | `GF_PLUGINS_DISABLE_PLUGINS` | `grafana-lokiexplore-app,grafana-exploretraces-app` | Hide incompatible Drilldown apps |
+| `GF_AUTH_BASIC_PASSWORD_POLICY` | `true` | Strong password policy (min 12 chars, upper/lower/number/special); existing passwords unaffected until changed |
 
 ## Datasources
 

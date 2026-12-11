@@ -31,7 +31,7 @@ related_documents:
 | Scope | Compose includes | Where it runs |
 |---|---|---|
 | OCI deployment | `route`, `infra`, `devops`, `webapp`, `obsvce` | Oracle Cloud Infrastructure (mailsv excluded; OCI blocks port 25) |
-| Local infrastructure | `aiserv` (Hermes, LiteLLM, llama.cpp, Open WebUI) | Local infrastructure; entrypoint for local deployment is an open follow-up |
+| Local infrastructure | `aiserv` (Hermes, 9Router, llama.cpp, Open WebUI) | Local infrastructure; entrypoint for local deployment is an open follow-up |
 | Relocated mail platform | `mailsv` (Stalwart and Bulwark) | Outside the OCI deployment and ADR-010 observability scope |
 
 [ADR-010](adr/ADR-010-establish-servicehub-observability-platform.md), now Accepted, partially supersedes ADR-009's observability retirement and restores the self-hosted `obsvce` stack to OCI scope. Its Phase 1 deployment and runtime verification remain pending.

@@ -36,7 +36,7 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 | `TRAEFIK_ACMEMAIL` | Email registered with Let's Encrypt for renewal notices |
 | `TRAEFIK_BAAUTH` | Dashboard basic-auth pair in htpasswd format (`user:$apr1$...`) |
 | `CERTRESOLVER` | `letsencrypt` for ACME, empty for the self-signed certificate |
-| `TRUSTED_IP` | CIDR ranges trusted for forwarded headers (`X-Forwarded-For`) and the dashboard IP allowlist |
+| `TRUSTED_IP` | CIDR ranges for **admin allowlists only** (Grafana, Traefik dashboard). ServiceHub topology is Internet -> Traefik with no upstream HTTP proxy/LB. |
 | `APPS_DATA` | Host path mounted at `/letsencrypt` for the ACME store |
 | `TIME_ZONE` | Container timezone |
 
@@ -64,9 +64,11 @@ The dashboard (and the Stalwart admin paths, which follow the same pattern) is p
 - `dashboard-auth` — `basicauth` using `TRAEFIK_BAAUTH`
 - `dashboard-login-redirect` — `redirectregex` sending unauthorised clients to `https://${IDENTITY_DOMAIN}` instead of an HTTP 403; it short-circuits before the service is reached and grants no access
 
-> **Changing trusted IPs:** edit `TRUSTED_IP` in `.env`, then run `bash scripts/setup.sh` (or `python3 scripts/gen-admin-rules.py` alone) — Traefik reloads without a restart. If `TRUSTED_IP` is empty the trusted admin routers are omitted entirely, so admin endpoints only redirect (fail closed). The entrypoint `forwardedHeaders.trustedIPs=${TRUSTED_IP}` flag is static Traefik configuration and only refreshes when `routetraefik` is next recreated.
+> **Changing trusted IPs (admin allowlist):** edit `TRUSTED_IP` in `.env`, then run `bash scripts/setup.sh --refresh-security`. Traefik file-provider hot-reloads the generated `admin-routers.yml` within seconds; `routetraefik` is recreated **only** if hot reload is not confirmed (fallback).
 
-> **One-time for this change:** the first deploy recreates `routetraefik` once to enable file watching and drop the old label-based admin routers; every change after that is hot-reloaded.
+> **One-time for this change:** the first deploy recreates `routetraefik` once to enable file watching and drop the old label-based admin routers; every change after that is hot-reloaded (or targeted recreate on fallback).
+
+> **Upstream proxy not supported in current topology:** ServiceHub confirms the Internet -> Traefik topology. If a real HTTP reverse proxy/load balancer is added in front of Traefik in the future, it requires a new reviewed architecture/configuration change (new `forwardedHeaders.trustedIPs` static flag, new `ipStrategy`, ADR-010 client-IP re-validation). Do not populate a dormant variable — the architecture must change first.
 
 > **Note:** The IP allowlist and Authentik forward-auth are mutually exclusive. When you enable `authentik-forwardauth@file`, drop `dashboard-whitelist` from the chain in `scripts/gen-admin-rules.py` and regenerate.
 
@@ -137,9 +139,24 @@ Dynamic configuration lives in `advanced/` and is loaded by the file provider.
 [`advanced/middlewares-security.yml`](../../../shared/traefik/advanced/middlewares-security.yml) defines the stack-wide baseline, applied as the **first** middleware on every `websecure` router:
 
 - **`secure-chain`** — convenience chain composing the two below, so routers list one middleware.
-- **`secure-headers`** — HSTS (180 days, includeSubDomains, preload), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN`, and `Server`/`X-Powered-By` header stripping. No CSP here — it breaks inline-script apps (Confluence, Open WebUI); add per-app if ever needed.
+- **`secure-headers`** — HSTS (180 days, **no** `includeSubDomains` / `preload` until every subdomain is verified HTTPS-only), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` disabling unused capabilities (accelerometer, autoplay, camera, cross-origin-isolated, display-capture, document-domain, encrypted-media, fullscreen, geolocation, gyroscope, magnetometer, microphone, midi, payment, picture-in-picture, publickey-credentials-get, screen-wake-lock, sync-xhr, usb, web-share, xr-spatial-tracking), and `Server`/`X-Powered-By` header stripping. No CSP here — it breaks inline-script apps (Confluence, Open WebUI); CSP is deferred (no report collector).
 - **`rate-limit`** — 20 req/s average, 50 burst, per client IP. Blunts credential-stuffing against every login page at once. Tune down (or split per-service) if a legitimate workflow trips it.
   - **Exemption:** the identity domain `/static/` prefix is served by router `infraauth-static` (`compose/infra.yml`, priority 200, `secure-headers` only) so Authentik's admin SPA chunk loads cannot exhaust the burst bucket and fail with 429s. Documented in [TROUBLESHOOTING](../TROUBLESHOOTING.md#identity-console-rate-limited-429).
+
+**Path-specific rate limiters** (independent token buckets from the global `rate-limit`; exhausting one does not throttle others):
+
+| Middleware | Path | Average / Burst | Client IP source |
+|---|---|---|---|
+| `wp-login-ratelimit` | `/wp-login.php*` | 5/s, burst 15 | Direct remote address |
+| `keystone-token-ratelimit` | Keystone `/oauth/token` | 10/s, burst 20 | Direct remote address |
+| `dashboard-auth-ratelimit` | Traefik dashboard auth | 5/s, burst 10 | Direct remote address |
+| `grafana-login-ratelimit` | Grafana `/login` | 5/s, burst 15 | Direct remote address |
+| `aiserv9router-api-ratelimit` | 9Router `/v1` API | 100/min, burst 30 | Direct remote address |
+| `routeniner-ui-ratelimit` | 9Router UI (whole catch-all) | 5/s, burst 10 | Direct remote address |
+
+> **9Router rate limits:** the API limit (100/min, burst 30) is coarse abuse protection — the Bearer API key is the primary API authentication control. Clients behind the same NAT share one IP bucket, so agentic workloads may need adjustment. If legitimate traffic receives 429 responses, the documented next candidate is 180/min, burst 60 (apply after evidence, in `shared/traefik/advanced/middlewares-security.yml`). The UI limit is attached to the whole UI catch-all because 9Router login paths are not reliably known for login-specific throttling — normal authenticated navigation can be throttled; narrow it if that proves disruptive.
+
+Attach these to routers via labels (e.g. `traefik.http.routers.<name>.middlewares=secure-headers@file,wp-login-ratelimit@file`). They do **not** chain through `secure-chain` — only `secure-headers` is shared.
 
 To protect a router with Authentik forward-auth, add the file middleware **after** `secure-chain`:
 
@@ -148,6 +165,32 @@ To protect a router with Authentik forward-auth, add the file middleware **after
 ```
 
 The Authentik outpost must be configured first — see [`authentik.md`](authentik.md).
+
+### WordPress admin-path IP restriction (optional, disabled by default)
+
+The `wp-admin-allowlist` middleware is generated by `scripts/gen-admin-rules.py` into the git-ignored `shared/traefik/advanced/admin-routers.yml` with `sourceRange` set to `TRUSTED_IP`. It is **not attached to any router** — the middleware exists but is inert. To enable it:
+
+1. Restrict the WordPress router rule to `/wp-admin/` only (a blanket `/wp-admin/` block breaks the paths below).
+2. Add `wp-admin-allowlist@file` to that router's middleware chain.
+
+**Do not enable without owner approval and testing.** A blanket `/wp-admin/` IP block breaks:
+
+- `/wp-admin/admin-ajax.php` (frontend AJAX from BuddyBoss/theme)
+- `/wp-json/` (REST API used by blocks)
+- Keystone OIDC login flow (redirect to `/wp-login.php`)
+
+> The middleware is generated (not hand-written into the tracked `middlewares-security.yml`) because Traefik refuses to build an `ipAllowList` with an empty `sourceRange` — a hand-written placeholder would risk failing the whole dynamic-config load on the production host.
+
+### Client-IP strategy
+
+ServiceHub traffic reaches Traefik **directly** (Internet -> Traefik). There is no HTTP reverse proxy, CDN, or load balancer in front of Traefik.
+
+- No `forwardedHeaders.trustedIPs` is configured, and no `ipStrategy` / `sourceCriterion` appears in any rate-limit middleware. Traefik uses the request's **direct remote address** as the client IP.
+- A client-supplied `X-Forwarded-For` header is therefore never honoured — it cannot spoof a rate-limit bucket or an IP allowlist.
+- `TRUSTED_IP` plays **no** role in client-IP determination. It gates only the Grafana and Traefik-dashboard admin allowlists.
+- ADR-010 `traffic_origin` classification (`self`/`internal`/`external`) is preserved by Alloy at log ingestion, keyed on Traefik's `ClientHost`.
+- **If a real upstream HTTP proxy or load balancer is introduced later**, it requires a new reviewed architecture/configuration change — a new `forwardedHeaders.trustedIPs` static entrypoint flag plus an explicit `ipStrategy` — and a repeat of the ADR-010 client-IP and `traffic_origin` validation. Do not reintroduce a dormant variable.
+- Test one permitted and one denied request for each enabled IP allowlist before relying on it.
 
 ## Observability
 

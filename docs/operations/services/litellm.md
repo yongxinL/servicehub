@@ -1,5 +1,15 @@
 # LiteLLM Proxy — ServiceHub
 
+> **Superseded.** LiteLLM was the ServiceHub AI gateway until it was replaced by
+> 9Router (`aiserv9router`, ADR-011). The `aiservlitellm` Compose service has
+> been removed from the active model. This document is retained as historical
+> evidence of the previous architecture — see [niner.md](niner.md) for the
+> current AI gateway service and [ADR-011](../../architecture/adr/ADR-011-adopt-9router-as-servicehub-ai-gateway.md)
+> for the adopting decision.
+>
+> The LiteLLM build context (`shared/litellm/`) is still present for rollback and
+> historical reference. It is not referenced by any active Compose service.
+
 > Unified LLM proxy and complexity router between local and cloud models.
 
 ## Overview

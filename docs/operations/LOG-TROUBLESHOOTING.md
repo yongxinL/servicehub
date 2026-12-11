@@ -31,6 +31,24 @@ related_documents:
 
 Grafana Alloy reads Docker container logs through the Docker socket, redacts likely secret patterns, extracts Traefik client and GeoIP fields, and pushes entries to VictoriaLogs. Selective Linux journald sources use bounded labels (`project`, `environment`, `service`, `component`, `source`) and keep usernames, IP addresses, command names, paths, PIDs, and message text as fields or structured metadata rather than metric labels.
 
+## Local Docker log rotation
+
+Every Compose service (default stack, AI platform, mail platform, and the standalone WordPress/Confluence fragments) sets:
+
+```yaml
+logging:
+    driver: json-file
+    options:
+        max-size: "10m"
+        max-file: "5"
+```
+
+This bounds each container's on-disk JSON log to ~50 MB regardless of VictoriaLogs retention — VictoriaLogs retention does **not** limit the local Docker `json-file` files. After changing a service's logging block, recreate the container (`docker compose up -d --force-recreate <service>`) for it to take effect. Alloy continues to read through the Docker socket after rotation; verify logs still arrive with:
+
+```logsql
+{project="servicehub",container_name="servicehub-webappwpress-1"} | tail 5
+```
+
 Grafana uses the provisioned datasource:
 
 ```text

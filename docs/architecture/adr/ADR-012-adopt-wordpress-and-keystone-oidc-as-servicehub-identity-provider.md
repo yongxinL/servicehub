@@ -85,7 +85,11 @@ Key observations:
 - WordPress has no complete Compose healthcheck covering nginx, PHP-FPM, WordPress execution, and MariaDB connectivity.
 - `DISALLOW_FILE_EDIT` is not set in `wp-config.php`.
 - Overlapping WordPress security plugins (Wordfence + iThemes Security) are present; this is not an approved steady-state design.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - Forgejo is currently configured for PostgreSQL (`FORGEJO__database__DB_TYPE=postgres`) with a dedicated database `${SOURCECODE_DBNAME}` included in `POSTGRES_DATABASES`. **Forgejo will remain on PostgreSQL.**
+========
+- Forgejo is currently configured for MariaDB (`FORGEJO__database__DB_TYPE=mysql`) with a dedicated database `${SOURCECODE_DBNAME}` included in `MARIADB_DATABASES`.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - The AI platform (`aiserv` in `compose/aiserv.yml`) uses PostgreSQL but is **outside** the default OCI deployment per ADR-009. This ADR covers only the default OCI stack.
 - PostgreSQL exporter (`postgres.alloy`), PostgreSQL dashboard (`servicehub-database.json`), PostgreSQL alerts (`servicehub-postgresql-critical`), and PostgreSQL-specific runbook entries currently exist in the observability stack.
 
@@ -97,9 +101,15 @@ We will:
 2. Stop **Confluence** by default; preserve it only as an optional rollback/alternative definition under `shared/confluence/compose.yml`.
 3. Propose **Keystone OIDC** as the ServiceHub OIDC provider, running inside WordPress.
 4. Migrate **Forgejo** and **oCIS** to Keystone OIDC clients individually, after per-application compatibility testing.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 5. **Retain Forgejo on PostgreSQL** — no database engine migration is required or planned for Forgejo.
 6. Make **MariaDB** the database engine for WordPress and Keystone OIDC.
 7. Retain **PostgreSQL** as the database engine for Forgejo (and the AI platform outside the default OCI stack).
+========
+5. **Use MariaDB as the Forgejo database engine** (`devopsforgejo` connects to `inframariadb` with `${SOURCECODE_DBNAME}`).
+6. Make **MariaDB** the database engine for WordPress, Keystone OIDC, and Forgejo.
+7. Retain **PostgreSQL** only for components that still require it (the AI platform outside the default OCI stack, and Authentik until its retirement is accepted).
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 8. Retain **Authentik** in the deployment (stopped, data preserved) until both Forgejo and oCIS pass end-to-end OIDC validation, emergency local access is proven, backup/restore of Keystone material is tested, and the owner accepts the cutover.
 9. Keep **Grafana** outside this migration (`TRUSTED_IP` + built-in auth).
 10. Maintain **OCI APM disabled**, VictoriaMetrics retention at 90 days, VictoriaLogs at 30 days (per ADR-010).
@@ -113,24 +123,39 @@ oCIS                       -> Keystone OIDC, subject to compatibility gate
 Grafana                    -> TRUSTED_IP + built-in authentication
 Confluence                 -> optional and stopped by default
 Authentik                  -> retained until Forgejo and oCIS OIDC migrations are accepted
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 PostgreSQL                 -> retained as Forgejo's active database engine
+========
+PostgreSQL                 -> retained only for confirmed remaining dependencies
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 ```
 
 Constraints:
 
 - Keystone OIDC in WordPress is the target IdP replacing Authentik.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - Forgejo remains on PostgreSQL; no cross-engine database migration is required.
 - MariaDB is the database engine for WordPress and Keystone OIDC.
 - PostgreSQL is retained as Forgejo's active database engine.
+========
+- MariaDB is the database engine for WordPress, Keystone OIDC, and Forgejo.
+- PostgreSQL is retained only for components with a confirmed active dependency; its removal is a later owner-approved cleanup.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - Both database engines remain in the default stack.
 
 ## Alternatives Considered
 
 | Option | Benefits | Drawbacks | Reason Not Chosen |
 |---|---|---|---|
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 | **WordPress + Keystone OIDC + dual engines (proposed)** | Single family site + IdP; Forgejo stays on proven PostgreSQL; avoids cross-engine migration risk; leverages existing WordPress/MariaDB investment | Two database engines in default stack; dual backup/monitoring/ops | Best fit for <10-user family deployment; avoids risky cross-engine migration; owner intent |
 | Retain and simplify Authentik + dual engines | Proven IdP; full OIDC/SAML/LDAP; no Forgejo migration risk | Server+worker+outpost overhead; separate PostgreSQL; incomplete Forgejo/oCIS integration; additional monitoring/alerting | Operational overhead not justified for <10 users |
 | WordPress + Keystone OIDC + MariaDB-only (Forgejo to MariaDB) | Single database engine; simplified backup/monitoring | Cross-engine migration risk; data integrity concerns; couples identity and database migration | Migration risk not justified for <10 users; ForgeJo already stable on PostgreSQL |
+========
+| **WordPress + Keystone OIDC + Forgejo on MariaDB (proposed)** | Single family site + IdP; one relational engine for the default OCI stack; leverages existing WordPress/MariaDB investment; simplified backup/monitoring | PostgreSQL still required for the AI platform and Authentik until their retirement is accepted; cross-engine cutover for Forgejo requires verified data handling | Best fit for <10-user family deployment; owner intent |
+| Retain and simplify Authentik + dual engines | Proven IdP; full OIDC/SAML/LDAP; no Forgejo migration risk | Server+worker+outpost overhead; separate PostgreSQL; incomplete Forgejo/oCIS integration; additional monitoring/alerting | Operational overhead not justified for <10 users |
+| WordPress + Keystone OIDC + Forgejo on PostgreSQL | No cross-engine cutover for Forgejo; stable known state | Two database engines in default stack; dual backup/monitoring/ops | Superseded by owner decision 2026-12-06 |
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 | Migrate WordPress to PostgreSQL instead | Single engine (PostgreSQL) | WordPress native on MySQL/MariaDB; MariaDB already running for WordPress; Keystone OIDC uses WP DB | WordPress/MariaDB is the natural pairing; less migration overall |
 | Pocket ID | Simple, Go-based, OIDC-only | Early project; no WordPress integration; separate container | Not integrated with family site |
 | Direct Microsoft Entra ID | Enterprise-grade; managed | Vendor lock-in; cost; external dependency | Conflicts with self-hosted philosophy |
@@ -146,8 +171,13 @@ The chosen option satisfies the context because:
 - Keystone OIDC runs inside WordPress, avoiding a dedicated IdP container, database, and monitoring surface.
 - Fewer active containers (Confluence + Authentik server/worker removed from default) reduces memory and operational overhead.
 - OIDC is a standard protocol; Forgejo and oCIS both support external OIDC providers.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - **Forgejo remains on PostgreSQL**, avoiding a risky cross-engine database migration that couples database and identity changes.
 - PostgreSQL backup, observability, and runbooks are already established for Forgejo.
+========
+- **Forgejo uses MariaDB**, consolidating the default OCI stack to a single relational engine and simplifying backup/monitoring.
+- PostgreSQL backup, observability, and runbooks are retained for the AI platform and Authentik until their retirement is accepted.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - The migration is reversible: Authentik, Confluence, and PostgreSQL data/volumes are preserved; rollback is documented.
 - Existing ServiceHub conventions (Compose domains, naming, egress, observability, backup) are preserved.
 
@@ -160,7 +190,11 @@ The chosen option satisfies the context because:
 - Reversible migration with explicit gates.
 - Existing ServiceHub deployment and governance conventions.
 - **Avoid coupling identity migration with database engine migration.**
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - **Retain proven, stable Forgejo on PostgreSQL.**
+========
+- **Consolidate Forgejo onto MariaDB** — one relational engine for the default OCI stack.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - Existing ServiceHub deployment and governance conventions.
 - Security and availability trade-offs acknowledged.
 
@@ -184,8 +218,13 @@ The chosen option satisfies the context because:
 - oCIS compatibility may block final Authentik retirement (hard gate).
 - WordPress administrators must not automatically become Forgejo/oCIS administrators.
 - Overlapping security plugins (Wordfence + iThemes) create operational ambiguity; one authoritative suite required.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - ServiceHub continues operating both MariaDB and PostgreSQL; both engines require updates, backup, monitoring, and recovery procedures.
 - PostgreSQL cannot be removed with Authentik alone.
+========
+- ServiceHub continues operating both MariaDB and PostgreSQL (PostgreSQL retained for AI platform and Authentik); both engines require updates, backup, monitoring, and recovery procedures.
+- PostgreSQL cannot be removed until the AI platform and Authentik are retired.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 
 ### Follow-up Obligations
 
@@ -200,8 +239,18 @@ The chosen option satisfies the context because:
 - Update dashboards, documentation, runbooks.
 - Configure Forgejo Keystone OIDC client and validate.
 - Configure oCIS Keystone OIDC client and validate (or block on incompatibility).
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - Owner acceptance of Forgejo and oCIS identity cutover.
 - Stop Authentik without data deletion.
+========
+- **Forgejo uses MariaDB; no PostgreSQL-to-MariaDB data migration is documented** — new/empty Forgejo instances initialise directly on MariaDB.
+- Owner acceptance of Forgejo identity cutover.
+- Stop Authentik without data deletion.
+- Verify no active default PostgreSQL dependency remains **beyond the AI platform**.
+- Stop PostgreSQL without data deletion.
+- Remove Authentik and its probes/alerts/egress/documentation from default stack.
+- Replace Database dashboard with MariaDB coverage for WordPress/Keystone and Forgejo databases.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - Document rollback procedures.
 
 ## Risks
@@ -217,8 +266,13 @@ The chosen option satisfies the context because:
 | Overlapping WordPress security plugins | Owner selects single authoritative suite; remove the other |
 | Backup lacks MariaDB logical dump | Add `mariadb-dump` step to backup workflow before cutover |
 | Client secrets exposed | Store in runtime `.env`/secrets; never in Git, image layers, Compose, docs |
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 | Single MariaDB failure domain (WordPress/Keystone) | Separate databases/users; resource monitoring; tested backups/restores; capacity alerts; connection isolation; documented recovery priority |
 | **PostgreSQL remains for Forgejo** | Maintain established PostgreSQL backup, observability, and runbooks; no forced retirement |
+========
+| oCIS compatibility blocks Authentik retirement | Accepted gate: Authentik remains if Keystone cannot meet oCIS requirements |
+| ServiceHub continues dual-engine operation | Both engines have established backup/monitoring; scope limited to default OCI stack |
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 
 ## Security Architecture
 
@@ -261,10 +315,17 @@ Requirements:
 Keystone OIDC is **not ready** for production IdP cutover until:
 
 - [x] nginx permits the discovery path `/wenisch-tech/keystone-oidc/.well-known/openid-configuration` without weakening unrelated dot-file protection (path-specific `location` exception).
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - [x] Discovery returns the expected HTTPS issuer (`https://${WORKSPACE_DOMAIN}/wenisch-tech/keystone-oidc/`) and endpoints.
 - [x] JWKS is reachable and returns valid RSA keys.
 - [x] RS256 is advertised and verified by clients.
 - [x] Authorization, token, userinfo, and JWKS endpoints respond correctly.
+========
+- [ ] Discovery returns the expected HTTPS issuer (`https://${WORKSPACE_DOMAIN}/wenisch-tech/keystone-oidc/`) and endpoints.
+- [ ] JWKS is reachable and returns valid RSA keys.
+- [ ] RS256 is advertised and verified by clients.
+- [ ] Authorization, token, userinfo, and JWKS endpoints respond correctly.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - [ ] Client secrets are handled outside Git (runtime `.env`/Forgejo secrets).
 - [ ] Logout/session behaviour is understood and tested (RP-initiated logout, IdP-initiated logout, back-channel logout if supported).
 - [ ] Backup and restore of client registrations (`wp_oidc_clients`), tokens (`wp_oidc_tokens`), auth codes (`wp_oidc_auth_codes`), and signing material is proven.
@@ -310,12 +371,16 @@ Validation against **oCIS 8.2.0** required for:
 
 Before permanent IdP cutover, the following must be satisfied:
 
-- [ ] Supported WordPress (current), PHP 8.3, nginx, MariaDB 11.8 versions.
+- [x] Supported WordPress (current), PHP 8.3, nginx, MariaDB 11.8 versions.
 - [ ] Minimal approved plugin/theme inventory documented; unused plugins removed.
 - [ ] **One authoritative security suite** (Wordfence **or** iThemes Security, not both).
 - [ ] Passkeys **or** TOTP enforced for all users with IdP access.
 - [ ] At least two recovery methods for WordPress administrators.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - [ ] `DISALLOW_FILE_EDIT=true` in `wp-config.php` — **DONE**.
+========
+- [x] `DISALLOW_FILE_EDIT=true` in `wp-config.php`.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - [ ] Owner-approved plugin/theme update strategy (staged, pinned, testable).
 - [ ] No open self-registration unless explicitly intended for family use.
 - [ ] Restricted administrator use (dedicated admin accounts, not daily drivers).
@@ -353,6 +418,11 @@ webappconf / confluence
 webappwpress / wordpress
 ```
 
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
+========
+Forgejo remains on PostgreSQL — no database engine migration.
+
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 Future implementation must update:
 
 - **Alloy `logical_service` mappings**: `webappconf`→`confluence` becomes `webappwpress`→`wordpress` (container and Traefik label pipelines). `devopsforgejo` remains `forgejo`.
@@ -360,12 +430,21 @@ Future implementation must update:
 - **Internal probes**: Replace `confluence` (`http://webappconf:8090/status`) with WordPress readiness endpoint (nginx + PHP-FPM + WP execution + MariaDB).
 - **Public probes**: Replace `confluence-public` (`https://${WORKSPACE_DOMAIN}`) with WordPress HTTPS probe.
 - **Alerts**: Replace `servicehub-confluence-critical` with `servicehub-wordpress-critical` targeting new probes.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - **PostgreSQL exporter** (`shared/grafana/alloy/postgres.alloy`): **Retained** for Forgejo and Authentik PostgreSQL monitoring.
 - **PostgreSQL dashboard** (`servicehub-database.json`): **Retained** — updated to include both PostgreSQL and MariaDB coverage.
 - **PostgreSQL alert** (`servicehub-postgresql-critical`): **Retained** for PostgreSQL availability monitoring.
 - **Backup alerts/runbooks**: Updated to reflect MariaDB logical dumps for WordPress/Keystone.
 - **MariaDB metrics, health, capacity, connection, query, lock, and backup coverage**: Implement using a supported exporter or service metrics compatible with the repository's Alloy/VictoriaMetrics architecture.
 - **Dashboards**: Applications and Overview dashboards present WordPress instead of Confluence; preserve UIDs/panel IDs where possible. Database dashboard includes both PostgreSQL and MariaDB coverage.
+========
+- **PostgreSQL exporter** (`shared/grafana/alloy/postgres.alloy`): Retain for ForgeJo and AI platform; remove only if no active default service uses PostgreSQL.
+- **PostgreSQL dashboard** (`servicehub-database.json`): Retain for ForgeJo; add MariaDB coverage for WordPress/Keystone.
+- **PostgreSQL alert** (`servicehub-postgresql-critical`): Retain for ForgeJo.
+- **Backup alerts/runbooks**: Update to reflect MariaDB logical dumps for WordPress/Keystone.
+- **MariaDB metrics, health, capacity, connection, query, lock, and backup coverage**: Implement using a supported exporter or service metrics compatible with the repository's Alloy/VictoriaMetrics architecture.
+- **Dashboards**: Applications and Overview dashboards present WordPress instead of Confluence; preserve UIDs/panel IDs where possible. Database dashboard includes both PostgreSQL (ForgeJo) and MariaDB (WordPress/Keystone) coverage.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - **Documentation and runbooks**: Update `ARCHITECTURE.md`, `COMPONENT-CATALOGUE.md`, `DEPLOYMENT-ARCHITECTURE.md`, service guides, deployment runbook, backup/restore runbook.
 - **Historical data**: Confluence, Authentik, and PostgreSQL telemetry retained until normal 30-day log / 90-day metric retention expires.
 
@@ -390,14 +469,22 @@ The Database dashboard should cover **both** PostgreSQL and MariaDB:
 
 Required additions:
 
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 - **MariaDB logical dumps** for WordPress/Keystone (`svchub_workspace`) using `mariadb-dump` on schedule.
 - **PostgreSQL logical dumps** for Forgejo (and Authentik) continue as before via existing workflow.
 - Retention and integrity checks for both database dumps.
 - Protected backup of runtime configuration and OIDC secrets.
 - Forgejo repository and LFS filesystem backups (covered by full `${APPS_DATA}` archive; verify).
 - Tested MariaDB restoration of WordPress/Keystone.
+========
+- **Separate logical MariaDB dumps** for WordPress/Keystone (`svchub_workspace`) and Forgejo (`svchub_sourcecode`) using `mariadb-dump` on schedule.
+- Retention and integrity checks for the MariaDB dumps.
+- Protected backup of runtime configuration and OIDC secrets.
+- Forgejo repository and LFS filesystem backups (covered by full `${APPS_DATA}` archive; verify) — separate from the SQL dump.
+- Tested MariaDB restoration of WordPress/Keystone and Forgejo.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - Application validation after restore (login, repositories, Actions, OIDC).
-- Preservation of PostgreSQL backup/data during the rollback period.
+- Preservation of PostgreSQL backup/data for the AI platform and Authentik.
 
 **A full `${APPS_DATA}` filesystem archive is not a substitute for application-consistent database logical backups.**
 
@@ -416,6 +503,7 @@ Required sequence:
    - nginx path-specific exception for `/wenisch-tech/keystone-oidc/.well-known/`.
    - Validate discovery, JWKS, endpoints, RS256.
    - Pin Keystone OIDC version in image (reproducible).
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 5. **Establish MariaDB logical backups and tested WordPress/Keystone restore** — **DONE**:
    - Add MariaDB logical dump for `svchub_workspace` to backup workflow.
    - Test restore of MariaDB + WordPress + Keystone.
@@ -429,6 +517,22 @@ Required sequence:
 13. **Defer physical identity/database data deletion** to a separate owner-approved task.
 14. **Keep optional Confluence rollback documented**.
 15. **PostgreSQL remains active for Forgejo** — no database engine migration for Forgejo.
+========
+5. **Establish MariaDB logical backups and tested restore**:
+   - Add MariaDB logical dump for `svchub_workspace` (WordPress/Keystone) and `svchub_sourcecode` (Forgejo) to backup workflow.
+   - Test restore of MariaDB + WordPress + Keystone, and MariaDB + Forgejo.
+6. **Move Forgejo to MariaDB** (compose configuration, `MARIADB_DATABASES` entry, dependency on `inframariadb`).
+7. **Configure and test Forgejo Keystone OIDC**.
+8. **Configure and test oCIS Keystone OIDC**.
+9. **Stop if the oCIS compatibility gate fails**.
+10. **Obtain owner acceptance of Forgejo identity cutover**.
+11. **Stop Authentik without deleting its data**: `docker compose stop infraauth infraauthwrk infraauthinit`; preserve volumes, DB, secrets.
+12. **Verify no active default PostgreSQL dependency remains beyond the AI platform**.
+13. **Observe the owner-approved rollback window**.
+14. **Remove Authentik and PostgreSQL exporter/alerts from default deployment** in a later controlled phase.
+15. **Defer physical identity/database data deletion** to a separate owner-approved task.
+16. **Keep optional Confluence rollback documented**.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 
 ## Rollback
 
@@ -437,12 +541,17 @@ Conceptual rollback steps (to be detailed in runbook):
 - Re-enable Authentik services: `docker compose up -d infraauthinit infraauth infraauthwrk`.
 - Restore prior Forgejo/oCIS issuer/client configuration from protected runtime configuration (`.env`/secrets).
 - Restore previous secrets from protected runtime configuration.
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
+========
+- Restore Forgejo to PostgreSQL: restore the PostgreSQL dump to `infrapgsql`, revert Forgejo config to `DB_TYPE=postgres` with `HOST=${POSTGRES_HOST}:${POSTGRES_PORT}`, start `infrapgsql` and `devopsforgejo`.
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - Restore Confluence only if homepage rollback is required: include `shared/confluence/compose.yml` in place of `compose/webapp.yml`.
 - Preserve all databases and volumes (no `docker compose down -v`, no identity data deletion).
 - Update deployment workflow to deploy `webappconf` if Confluence restored.
 - Re-enable Authentik probes/alerts/egress/documentation.
 - PostgreSQL continues running for Forgejo; no PostgreSQL rollback needed.
 
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 ## Alternatives Considered — Rationale
 
 WordPress + Keystone OIDC with dual-engine (MariaDB for WordPress/Keystone, PostgreSQL for Forgejo) is proposed for this small deployment because it consolidates the family site and identity into one application the owner already manages, reducing container count and operational surface. The trade-off is greater coupling and lower IdP maturity compared to a dedicated IdP (Authentik/Keycloak/ZITADEL). This is accepted given the <10-user context and reversible design with explicit gates.
@@ -466,10 +575,13 @@ Explicitly deferred (require separate owner decision):
 - Final MariaDB capacity thresholds.
 - Production database cutover date.
 
+========
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 ## Acceptance Criteria
 
 ADR-012 is **Accepted** (2026-12-03, scope corrected 2026-12-04).
 
+<<<<<<<< HEAD:docs/architecture/adr/ADR-012-adopt-wordpress-and-keystone-oidc-as-servicehub-identity-provider.md
 **Foundation acceptance** (completed):
 
 - [x] Architecture and risks as documented.
@@ -486,6 +598,23 @@ ADR-012 is **Accepted** (2026-12-03, scope corrected 2026-12-04).
 - [ ] Backup and restore requirements (MariaDB logical dumps for WordPress/Keystone, PostgreSQL for Forgejo, tested restore).
 - [ ] Rollback plan.
 - [ ] Observability changes (probes, alerts, dashboards, logical_service — PostgreSQL retained).
+========
+- [ ] Architecture and risks as documented.
+- [ ] WordPress plus Keystone OIDC as the target IdP.
+- [ ] Forgejo uses MariaDB (`FORGEJO__database__DB_TYPE=mysql`); no cross-engine database migration documented.
+- [ ] MariaDB for WordPress/Keystone/Forgejo; PostgreSQL only for remaining confirmed dependencies.
+- [ ] Data reconciliation and application test requirements.
+- [ ] The PostgreSQL retirement gate (only after the AI platform and Authentik no longer require it).
+- [ ] MariaDB logical backup and tested restore requirements.
+- [ ] Preservation and rollback of PostgreSQL data.
+- [ ] MariaDB observability replacement plan.
+- [ ] Forgejo compatibility plan and test approach.
+- [ ] oCIS compatibility gate and hard-stop condition.
+- [ ] WordPress hardening prerequisites.
+- [ ] Backup and restore requirements (MariaDB logical dumps for WordPress/Keystone/Forgejo, Keystone state, tested restore).
+- [ ] Rollback plan.
+- [ ] Observability changes (probes, alerts, dashboards, logical_service, PostgreSQL retention, MariaDB coverage).
+>>>>>>>> dev/adr-012-wordpress-oidc-mariadb:docs/architecture/adr/ADR-012-adopt-wordpress-as-the-default-web-application-and-keystone-oidc-as-the-servicehub-identity-provider.md
 - [ ] Staged implementation plan (this ADR's Migration Plan).
 
 **Implementation completion is separate from ADR acceptance.** Each migration stage produces its own commit and validation.

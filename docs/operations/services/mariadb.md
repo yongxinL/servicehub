@@ -6,7 +6,11 @@
 
 [MariaDB 11.8](https://mariadb.org/) provides a MySQL-compatible relational database. It is defined by the `inframariadb` service in [`compose/infra.yml`](../../../compose/infra.yml) and built from [`shared/mariadb/Dockerfile`](../../../shared/mariadb/Dockerfile) (`FROM mariadb:11.8`).
 
+<<<<<<< HEAD
 > **Note:** WordPress (`webappwpress`) and Keystone OIDC now use MariaDB (ADR-012). Authentik, Forgejo, LiteLLM, and Confluence use [PostgreSQL](postgresql.md). The service is kept available for future MySQL-backed services; leave `MARIADB_DATABASES` empty if you don't need it.
+=======
+> **Note:** WordPress (`webappwpress`) and ForgeJo (`devopsforgejo`) both use MariaDB in the default stack (ADR-012). Authentik and 9Router use PostgreSQL and are outside the default OCI stack (ADR-009). `MARIADB_DATABASES` must include `${WORKSPACE_DBNAME}` (WordPress) and `${SOURCECODE_DBNAME}` (ForgeJo).
+>>>>>>> dev/adr-012-wordpress-oidc-mariadb
 
 ## Service details
 
@@ -17,6 +21,8 @@
 | Data persistence | `${APPS_DATA}/infra/mariadb` |
 | Health check | `healthcheck.sh --connect --innodb_initialized` every 10 s |
 | Init script | [`create-multiple-databases.sh`](../../../shared/mariadb/create-multiple-databases.sh) |
+| Container boundary | No host port, no Docker socket, no privileged, no host PID/network, no cap_add, restart unless-stopped, stop_grace_period 60s |
+| Docker log rotation | `json-file` 10 MB × 5 files (compose logging block) |
 
 ## Configuration
 
@@ -26,7 +32,7 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 |---|---|
 | `DB_ADMIN_USER` | Shared username created as the superuser |
 | `DB_ADMIN_PASSWORD` | Password for `DB_ADMIN_USER` (also used as the root password) |
-| `MARIADB_DATABASES` | Comma-separated databases to create on first start (default: `${WORKSPACE_DBNAME}`) |
+| `MARIADB_DATABASES` | Comma-separated databases to create on first start (default: `${SOURCECODE_DBNAME},${WORKSPACE_DBNAME}`) |
 | `MARIADB_HOST` / `MARIADB_PORT` | In-network connection target exposed to other services (`inframariadb:3306`) |
 
 ## Multiple databases
