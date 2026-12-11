@@ -266,8 +266,9 @@ shared/traefik/advanced/admin-routers.yml
 # Confluence bundled plugin tarballs required by the image build
 !shared/confluence/plugins/*.tar.gz
 
-# Generated runtime state (contains the detected ServiceHub public IPv4)
-runtime/servicehub.env
+# Generated runtime state (contains the detected ServiceHub public IPv4,
+# candidate policy output, and other secret-bearing runtime artifacts)
+runtime/
 # Editor swap files
 *.swp
 *.swo

@@ -29,38 +29,42 @@ report() {
 # Scan targets: active configuration only (not docs/).
 SCAN_DIRS="compose shared scripts docker-compose.yml env.example"
 
+# The checker scripts themselves are excluded: they must name the forbidden
+# identifiers in order to detect them. This mirrors the self-exclusion below.
+EXCLUDES="--exclude=check-traefik-client-ip.sh --exclude=security-policy.py --exclude=test-security-policy.py"
+
 # 1. No trusted-proxy variable in active configuration.
 if grep -Rn --exclude-dir=.git --exclude-dir=__pycache__ \
-    --exclude=check-traefik-client-ip.sh \
+    $EXCLUDES \
     'TRAEFIK_TRUSTED_PROXY_CIDRS' $SCAN_DIRS 2>/dev/null \
     | grep -q .; then
     report "TRAEFIK_TRUSTED_PROXY_CIDRS is present in active configuration"
     grep -Rn --exclude-dir=.git --exclude-dir=__pycache__ \
-        --exclude=check-traefik-client-ip.sh \
+        $EXCLUDES \
         'TRAEFIK_TRUSTED_PROXY_CIDRS' $SCAN_DIRS 2>/dev/null >&2
 fi
 
 # 2. No forwardedHeaders.trustedIPs configuration in YAML (non-comment lines).
 #    Match YAML key form: "forwardedHeaders:" or "forwardedHeaders.trustedIPs:"
 if grep -RnE --exclude-dir=.git --exclude-dir=__pycache__ \
-    --exclude=check-traefik-client-ip.sh \
+    $EXCLUDES \
     '^[[:space:]]*forwardedHeaders[.:]' $SCAN_DIRS 2>/dev/null \
     | grep -q .; then
     report "forwardedHeaders is present in active configuration (YAML)"
     grep -RnE --exclude-dir=.git --exclude-dir=__pycache__ \
-        --exclude=check-traefik-client-ip.sh \
+        $EXCLUDES \
         '^[[:space:]]*forwardedHeaders[.:]' $SCAN_DIRS 2>/dev/null >&2
 fi
 
 # 3. No ipStrategy or sourceCriterion in YAML (non-comment lines).
 #    Match YAML key form: "ipStrategy:" or "sourceCriterion:"
 if grep -RnE --exclude-dir=.git --exclude-dir=__pycache__ \
-    --exclude=check-traefik-client-ip.sh \
+    $EXCLUDES \
     '^[[:space:]]*(ipStrategy|sourceCriterion):' $SCAN_DIRS 2>/dev/null \
     | grep -q .; then
     report "ipStrategy/sourceCriterion is present in active configuration (YAML)"
     grep -RnE --exclude-dir=.git --exclude-dir=__pycache__ \
-        --exclude=check-traefik-client-ip.sh \
+        $EXCLUDES \
         '^[[:space:]]*(ipStrategy|sourceCriterion):' $SCAN_DIRS 2>/dev/null >&2
 fi
 
