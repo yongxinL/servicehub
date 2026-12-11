@@ -43,7 +43,7 @@ The source server is the host running the ServiceHub services together with Forg
 |---|---|---|---|---|
 | PostgreSQL database | Every `db_backup_interval_days` day (default 1, daily) at 02:30 (Australia/Sydney) in scheduled mode; manual `db` on demand | One `pg_dump` per non-template database plus `pg_dumpall --globals-only` packed into one archive per backup day | Transaction-consistent logical dump | Implemented; execution evidence not available |
 | Full `APPS_DATA` | Every `full_backup_interval_days` day (default 7, weekly) at 02:30 (Australia/Sydney) in scheduled mode; manual `full` on demand | Entire configured persistent-data tree with optional exclusions | Crash-consistent for live database directories | Implemented; execution evidence not available |
-| Host configuration | Every run of the backup workflow (daily with the scheduled cadence) | `.env` from the deploy path (never in the full archive) and `egress-policies.conf` from `${APPS_DATA}/shared/gateway` (also in the full archive) — both edited on the server at runtime | Not applicable (plain files) | Implemented; execution evidence not available |
+| Host configuration | Every run of the backup workflow (daily with the scheduled cadence) | `.env` from the deploy path (never in the full archive) and `security-policies.yml` from `${APPS_DATA}/shared/gateway` (also in the full archive) — the authoritative runtime security policy, operator-edited | Not applicable (plain files) | Implemented; execution evidence not available |
 | Off-host copy | Same backup workflow | Rclone Home Server copy and Rclone Google Drive copy behind a Crypt remote, each enabled independently by its own key | `rclone hashsum sha256 --download` computed on both ends and compared per artifact; destination preflight before the first transfer | Workflow refactored 2026-10-08, review fixes 2026-10-09; per-artifact SHA-256 verification fix applied 2026-10-10; execution evidence unavailable |
 | Encrypted backup archive | Every run of the Google Drive copy | Client-side encryption through an Rclone Crypt remote; credentials governed separately | Not applicable (plain files before encryption) | Accepted in ADR-007; credential governance TBD |
 | Host recovery image | None evident | Not applicable | Not applicable | Optional; not selected |
@@ -57,7 +57,7 @@ Database, full-archive, and configuration-archive same-host retention values (`d
 
 **Full `APPS_DATA` archives (every `full_backup_interval_days` days, default 7 — weekly)** — the full persistent-data tree under the configured `APPS_DATA` root, with optional `backup_exclude` paths removed. Archive naming: `<prefix>-webapps-fullBK-YYYYMMDD.tar.gz`.
 
-**Configuration archives (every run)** — `.env` and `egress-policies.conf` packed together. Archive naming: `<prefix>-webapps-cfgBK-YYYYMMDD.tar.gz`.
+**Configuration archives (every run)** — `.env` and `security-policies.yml` packed together. Archive naming: `<prefix>-webapps-cfgBK-YYYYMMDD.tar.gz`.
 
 All archives are written under the `backup_root` path at the target server with the date hierarchy `YYYY/YYYYMM/`.
 
@@ -153,12 +153,13 @@ Start from archives fetched with [Retrieving backup archives](#retrieving-backup
 6. Verify row counts, application startup, and critical data.
 7. Restore non-database bind mounts from a filesystem archive.
 8. Restore certificates and verify permissions and trust.
-9. Start foundational services in dependency order.
-10. Start application services without replacing recovery data unexpectedly.
-11. Validate routes, TLS, authentication, repositories, identity, oCIS file access, AI, email, telemetry, and backups.
-12. Record elapsed time against approved RPO and RTO values.
+9. **Restore runtime `security-policies.yml` to `${APPS_DATA}/shared/gateway/security-policies.yml` and validate YAML structure; do not auto-apply firewall or Traefik changes.**
+10. Start foundational services in dependency order.
+11. Start application services without replacing recovery data unexpectedly.
+12. Validate routes, TLS, authentication, repositories, identity, oCIS file access, AI, email, telemetry, and backups.
+13. Record elapsed time against approved RPO and RTO values.
 
-Exact commands, target layout, ordering details, and compatibility checks remain `TBD`. Do not run a destructive restore against production without an approved plan and verified backup.
+Exact commands, target layout, ordering details, and compatibility checks remain `TBD`. Do not run a destructive restore against production without an approved plan and verified backup. The runtime policy is the single authority — operator edits are preserved; a tracked-template update does NOT replace it.
 
 ## Validation Requirements
 

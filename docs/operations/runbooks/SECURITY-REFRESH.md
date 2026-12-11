@@ -41,13 +41,13 @@ ServiceHub has two independent security control planes. Do not conflate them.
 | | Inbound web access control | Outbound container egress control |
 |---|---|---|
 | **What it protects** | Who may reach Traefik and the admin surfaces | Where containers may send traffic |
-| **Enforced by** | Traefik routers + middleware | `scripts/firewall.sh` in the Docker `DOCKER-USER` chain |
-| **Configuration** | `shared/traefik/advanced/admin-routers.yml` (generated, git-ignored) | `${APPS_DATA}/shared/gateway/egress-policies.conf` (runtime, git-ignored) |
-| **Source of truth in git** | `scripts/gen-admin-rules.py` + `.env` | `scripts/egress-policies.conf` (seed only) |
+| **Enforced by** | Traefik routers + middleware | `scripts/outbound-executor.py` in the Docker `DOCKER-USER` chain |
+| **Configuration** | `${APPS_DATA}/shared/gateway/traefik-config-runtime.yml` (generated, git-ignored) | `${APPS_DATA}/shared/gateway/security-policies.yml` (runtime authority) |
+| **Source of truth in git** | `shared/traefik/policy/security-policies.yml` | `shared/traefik/policy/security-policies.yml` |
 | **Applies to** | The host's inbound connections | Container traffic only — **host outbound traffic is unaffected** |
-| **Operator command** | `./scripts/setup.sh --refresh-security` | `./scripts/setup.sh --apply-firewall` |
+| **Operator command** | `./scripts/setup.sh --refresh-security` | `./scripts/setup.sh --apply-outbound` |
 
-`firewall.sh` is **not** a replacement for Traefik allowlists, and Traefik allowlists are **not** a replacement for egress policy. WordPress needs `firewall.sh` even though it has no inbound IP allowlist.
+`outbound-executor.py` is **not** a replacement for Traefik allowlists, and Traefik allowlists are **not** a replacement for egress policy. WordPress needs `outbound-executor.py` even though it has no inbound IP allowlist.
 
 ## Client-IP and admin allowlist separation
 
@@ -61,14 +61,18 @@ This preserves ADR-010 `traffic_origin` classification (`self`/`internal`/`exter
 
 | Command | Effect | Root? |
 |---|---|---|
-| `./scripts/setup.sh` | Merge `env.example` into `.env`, generate secrets, seed runtime files, regenerate admin rules. **Does not** apply firewall rules and does not recreate the stack. | No |
-| `./scripts/setup.sh --refresh-security` | **The approved operator workflow.** Validate `.env` → regenerate admin rules atomically → confirm Traefik activation → firewall selftest → apply egress rules → verify service health → redacted summary. | Yes (`sudo` for the firewall apply) |
-| `./scripts/setup.sh --apply-firewall` | Validate the policy file, run the firewall selftest, apply egress rules, print status. No Compose changes. | Yes |
-| `./scripts/setup.sh --validate-only` | Dry-run every validation. No runtime mutation. Exits non-zero on any failure. | No |
+| `./scripts/setup.sh` | Merge `env.example` into `.env`, generate secrets. **Initializes runtime security policy if missing** (one-time, idempotent). | No |
+| `./scripts/setup.sh --validate-only` | Non-mutating validation of all security configuration. Separates **configuration validity** from **activation readiness**. No runtime mutations. Exits non-zero on **configuration** failure. | No |
+| `./scripts/setup.sh --refresh-security` | **The approved operator workflow.** Initialize if needed → validate → apply inbound → apply outbound. Reports both independently; stops on inbound failure. | `sudo` requested only for provider install + firewall apply |
+| `./scripts/setup.sh --apply-inbound` | Initialize if needed → compile in user-owned temp space → install via narrow privileged helper → verify Traefik loaded it. | `sudo` requested only for provider install |
+| `./scripts/setup.sh --apply-outbound` | Validate and apply outbound firewall through protected executor. | Yes (invokes sudo in executor) |
+| `./scripts/setup.sh --install-outbound-executor` | Explicit one-time installation of root-owned, non-user-writable outbound executor. | `sudo` requested for protected install |
+| `./scripts/setup.sh --install-outbound-timer` | Explicit one-time installation of systemd timer units (preview with `--dry-run`). | `sudo` requested for systemd install |
+| `./scripts/setup.sh --runtime-readiness` | Dynamic report: lists ONLY missing prerequisites. No mutation. | No |
 | `./scripts/setup.sh --status` | Redacted status summary. | No |
 | `./scripts/setup.sh --help` | Usage, examples, privilege requirements. | No |
 
-`sudo` is only needed for the egress firewall operations (the `DOCKER-USER` chain). `scripts/firewall.sh` escalates itself via `sudo` when it is not already root; `setup.sh` calls it through `sudo` explicitly so the requirement is visible rather than implicit. **Never store or echo a sudo password.**
+`sudo` is never used for the whole script. Inbound operations compile in user-owned temp space and invoke a narrowly-scoped installer (`sudo python3 scripts/install-traefik-config.py`) for the atomic install. Outbound operations invoke the protected executor via `sudo` explicitly. **Never store or echo a sudo password.**
 
 ## Changing the trusted IP (admin allowlist)
 
@@ -110,7 +114,7 @@ There is **no DNS propagation wait** for an allowlist-only update — the change
 
 ```text
 1. validate .env (required variables, TRUSTED_IP CIDR syntax, no 0.0.0.0/0)
-2. generate admin-routers.yml into a temp file
+2. compile the runtime policy into traefik-config-runtime.yml (temp file)
 3. validate the temp file is valid YAML
 4. compare with the live file; identical -> no replacement, no reload
 5. different -> keep a .bak of the last known-good file, install atomically
@@ -118,7 +122,7 @@ There is **no DNS propagation wait** for an allowlist-only update — the change
 7. reload not confirmed -> recreate ONLY routetraefik, then re-verify
 8. activation still failed -> restore the .bak, return non-zero
 9. firewall selftest
-10. apply egress rules
+10. apply outbound rules through the protected executor
 11. verify routetraefik / obsvcegrafana / webappwpress health
 12. print a redacted summary
 ```
@@ -140,13 +144,17 @@ Step 8 is why a bad allowlist cannot leave the stack with a broken Traefik. Fire
 > docker compose logs --since 5m routetraefik | grep -iE "providerName=file.*(error|warn)"
 > ```
 
-## Runtime egress policy is preserved
+## Runtime policy is preserved
 
-The repository default [`scripts/egress-policies.conf`](../../../scripts/egress-policies.conf) is a **seed**. `setup.sh` copies it to `${APPS_DATA}/shared/gateway/egress-policies.conf` **once**, when the runtime copy is absent. After that:
+The runtime authoritative policy is `${APPS_DATA}/shared/gateway/security-policies.yml`, seeded **directly** from the tracked default [`shared/traefik/policy/security-policies.yml`](../../../shared/traefik/policy/security-policies.yml).
 
-- `setup.sh` never overwrites the runtime copy — operator `allow-domain` / `block-domain` edits survive every setup and refresh.
-- Editing the repository copy has no effect on an already-seeded host.
-- When the repository default changes, the runtime copy is left alone and the difference must be reconciled by hand.
+> **DEV decision: direct runtime YAML adoption; no legacy `.conf` conversion/parity gate.** The tracked YAML is the approved intended policy, including `webappwpress: internet`. The legacy `security-policies.yml` is **not** read, parsed, merged or compared — there is no parity gate, and the old `.conf` is never edited to make comparisons pass.
+
+After the initial seed:
+
+- `setup.sh` never overwrites the runtime policy — operator edits survive every setup and refresh.
+- Seeding reports **drift** from the tracked seed but resolves nothing.
+- Regenerating `traefik-config-runtime.yml` is a **separate** operation (`--apply-inbound`); seeding creates only `security-policies.yml`.
 
 Current defaults:
 
@@ -168,7 +176,7 @@ Two options:
 - **Watcher not installed** (current OCI state): after **every** container recreation (deploy, recreate, reboot), run:
 
   ```bash
-  ./scripts/setup.sh --apply-firewall
+  ./scripts/setup.sh --apply-outbound
   ```
 
 Installing the watch unit is an owner decision — it needs a root-managed systemd unit outside this repository.
@@ -193,10 +201,10 @@ cp /path/to/your/backup/.env .env
 
 Do **not** restart the whole stack. The refresh touches only `routetraefik` (and only when hot reload fails).
 
-If the generated `admin-routers.yml` itself is bad, `setup.sh` keeps `admin-routers.yml.bak` (the last known-good file) and restores it automatically when activation fails. To restore it manually:
+If the generated `traefik-config-runtime.yml` itself is bad, `setup.sh` keeps `traefik-config-runtime.yml.bak` (the last known-good file) and restores it automatically when activation fails. To restore it manually:
 
 ```bash
-cp shared/traefik/advanced/admin-routers.yml.bak shared/traefik/advanced/admin-routers.yml
+cp "${APPS_DATA}/shared/gateway/traefik-config-runtime.yml.bak" "${APPS_DATA}/shared/gateway/traefik-config-runtime.yml"
 docker compose up -d --no-deps --force-recreate routetraefik
 ```
 
@@ -215,7 +223,7 @@ cp <backup>/.env .env
 ```bash
 # setup.sh restores the .bak automatically on activation failure.
 # Manual restore:
-cp shared/traefik/advanced/admin-routers.yml.bak shared/traefik/advanced/admin-routers.yml
+cp "${APPS_DATA}/shared/gateway/traefik-config-runtime.yml.bak" "${APPS_DATA}/shared/gateway/traefik-config-runtime.yml"
 docker compose up -d --no-deps --force-recreate routetraefik
 docker compose logs --tail 50 routetraefik
 ```
@@ -224,10 +232,10 @@ docker compose logs --tail 50 routetraefik
 
 ```bash
 # Restore the previous runtime policy
-cp <backup>/egress-policies.conf "${APPS_DATA}/shared/gateway/egress-policies.conf"
+cp <backup>/security-policies.yml "${APPS_DATA}/shared/gateway/security-policies.yml"
 
 # Re-apply
-./scripts/setup.sh --apply-firewall
+./scripts/setup.sh --apply-outbound
 ```
 
 **Reverting these commits** — revert newest first:
@@ -271,7 +279,7 @@ docker compose logs --tail 100 routetraefik | grep -iE "error|configuration load
 curl -s http://localhost:8080/api/rawdata | head -c 2000   # local dashboard API, trusted source only
 
 # Egress rules and counters
-sudo ./scripts/firewall.sh status
+sudo ./scripts/outbound-executor.py status
 ```
 
 ## Deployment-host validation checklist
@@ -320,7 +328,7 @@ docker compose logs --tail 200 routetraefik | grep -o '"ClientHost":"[^"]*"' | s
 #    is being honoured.
 
 # 10. Egress enforcement after the refresh:
-sudo ./scripts/firewall.sh status
+sudo ./scripts/outbound-executor.py status
 #    - webappwpress rules present
 #    - global blocklist set populated
 #    - counters increment on traffic

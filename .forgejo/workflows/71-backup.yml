@@ -437,14 +437,14 @@ jobs:
           fi
 
           # Runtime configuration: .env lives in the deploy path and is not
-          # included in the full application-data source. The egress policy
-          # file lives under APPS_DATA/shared/gateway and may also be present
-          # in the full archive. Archive both in cfgBK on every run so
-          # a loss costs at most one day of configuration changes.
+          # included in the full application-data source. The authoritative
+          # security-policies.yml lives under APPS_DATA/shared/gateway and may
+          # also be present in the full archive. Archive both in cfgBK on every
+          # run so a loss costs at most one day of configuration changes.
           CFG_STAGE=\$(mktemp -d)
           install -d -m 700 \"\$CFG_STAGE\"
           sudo -n install -m 600 '$DEPLOY_PATH'/.env \"\$CFG_STAGE/.env\"
-          sudo -n install -m 600 \"\$APPS_DATA\"/shared/gateway/egress-policies.conf \"\$CFG_STAGE/egress-policies.conf\" 2>/dev/null || echo \"Skipping egress-policies.conf (not present)\"
+          sudo -n install -m 600 \"\$APPS_DATA\"/shared/gateway/security-policies.yml \"\$CFG_STAGE/security-policies.yml\" 2>/dev/null || { echo "Error: runtime security-policies.yml missing at \$APPS_DATA/shared/gateway/security-policies.yml" >&2; exit 1; }
           ARCHIVE=\"\$DST/\$DOMAIN_NAME-cfgBK-\$STAMP.tar.gz\"
           echo \"Archiving runtime configuration -> \$ARCHIVE\"
           set +e
