@@ -3,7 +3,7 @@
 Narrowly-scoped privileged installer for the Traefik provider directory.
 
 The operator compiles the inbound candidate as their normal user, in a
-private temporary directory, and hands the result to this installer. Only
+private temporary directory, and hands the result to this installer. On Linux, only
 the install step runs as root — never the whole setup.
 
 Security properties (all enforced by this script, not by the caller):
@@ -16,7 +16,7 @@ Security properties (all enforced by this script, not by the caller):
       (digest verification: a substituted file is rejected).
     - The destination directory must exist, must not be a symlink, must not
       have a symlinked parent component, must not be group/other-writable,
-      and must be owned by root.
+      and must be root-owned on Linux or operator-owned on macOS.
     - The install is atomic (temp file in the same directory + rename).
     - The previous version is preserved as <name>.previous for rollback.
     - Ownership, mode and content digest are verified AFTER the install.
@@ -29,7 +29,7 @@ Usage:
     python3 scripts/install-traefik-config.py --write  --apps-data DIR \\
         --file NAME:PATH:DIGEST [--file NAME:PATH:DIGEST ...]
 
---write requires root. The default is a read-only preview that prints the
+--write requires root on Linux, or a secure user-owned directory on macOS. The default is a read-only preview that prints the
 exact planned file operations.
 
 This script never installs the outbound executor, never touches systemd
@@ -40,6 +40,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import stat
 import sys
@@ -85,7 +86,23 @@ def provider_dir(apps_data: Path) -> Path:
     return apps_data / "shared" / "gateway" / "provider"
 
 
-def destination_problems(dest_dir: Path) -> list:
+def install_owner(write: bool):
+    """Return required write owner; Linux remains privileged."""
+    if not write:
+        return None
+    system = platform.system()
+    if system == "Linux":
+        if os.geteuid() != 0:
+            raise PermissionError("--write requires root on Linux")
+        return 0
+    if system == "Darwin":
+        if os.geteuid() == 0:
+            raise PermissionError("macOS --write must run as a normal user")
+        return os.geteuid()
+    raise PermissionError(f"unsupported platform for --write: {system}")
+
+
+def destination_problems(dest_dir: Path, expected_uid=None) -> list:
     """
     Why the destination directory may not hold the provider files.
 
@@ -100,7 +117,13 @@ def destination_problems(dest_dir: Path) -> list:
     if not dest_dir.is_dir():
         return [f"destination directory does not exist: {dest_dir}"]
 
-    # Every parent component must be a real directory, not a symlink.
+    # macOS exposes /var as a system alias of /private/var. Canonicalize
+    # only that exact trusted alias; never canonicalize arbitrary symlinks.
+    if platform.system() == "Darwin" and dest_dir.parts[:2] == ("/", "var"):
+        alias = Path("/var")
+        if alias.is_symlink() and alias.resolve() == Path("/private/var"):
+            dest_dir = Path("/private/var").joinpath(*dest_dir.parts[2:])
+    # Every remaining parent component must be a real directory.
     for parent in [dest_dir, *dest_dir.parents]:
         if parent.is_symlink():
             problems.append(f"destination path has a symlinked component: {parent}")
@@ -114,7 +137,9 @@ def destination_problems(dest_dir: Path) -> list:
     # Root-owned always passes. A directory owned by the caller passes only
     # for an unprivileged preview — the privileged install runs as root, so
     # there only uid 0 is acceptable.
-    if info.st_uid not in (0, os.geteuid()):
+    if expected_uid is not None and info.st_uid != expected_uid:
+        problems.append(f"destination owner uid {info.st_uid}; expected {expected_uid}")
+    elif expected_uid is None and info.st_uid not in (0, os.geteuid()):
         problems.append(
             f"destination directory is owned by uid {info.st_uid}, "
             f"expected root or the current user: {dest_dir}")
@@ -231,39 +256,44 @@ def validate_candidate_config(dest_dir: Path, names: list) -> list:
     return problems
 
 
-def rollback_to_prior(dest_dir: Path, prior: dict) -> list:
-    """Restore the prior known-good file set after a failed install.
-
-    prior maps name -> (bytes, mode). Files in the prior set are restored;
-    files not in the prior set (newly installed) are removed. Returns a list
-    of problems encountered during the rollback.
-    """
-    import yaml as _yaml  # noqa: F401  (kept for parity with validate)
+def rollback_to_prior(dest_dir: Path, prior: dict, names=None) -> list:
+    """Restore prior approved files, remove only newly published approved files."""
     problems = []
-    for name in list(prior.keys()):
+    for name in (names if names is not None else prior.keys()):
+        if name not in APPROVED_FILENAMES:
+            problems.append(f"rollback refused unapproved name: {name}")
+            continue
         target = dest_dir / name
-        body, mode = prior[name]
-        fd, tmp_name = tempfile.mkstemp(dir=str(dest_dir), prefix=f".{name}.", suffix=".tmp")
-        tmp = Path(tmp_name)
         try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(body)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(str(tmp), mode)
-            if os.geteuid() == 0:
-                try:
-                    os.chown(str(tmp), 0, os.stat(str(dest_dir)).st_gid)
-                except OSError:
-                    pass
-            os.replace(str(tmp), str(target))
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            problems.append(f"rollback failed for {name}")
+            if name not in prior:
+                if target.is_symlink():
+                    raise OSError("refusing to unlink unexpected symlink")
+                target.unlink(missing_ok=True)
+                continue
+            body, mode, uid, gid = prior[name]
+            fd, tmp_name = tempfile.mkstemp(dir=str(dest_dir), prefix=f".{name}.", suffix=".tmp")
+            tmp = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(body)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(tmp, mode)
+                if os.geteuid() == 0:
+                    os.chown(tmp, uid, gid)
+                os.replace(tmp, target)
+                info = target.stat()
+                if (target.read_bytes() != body or stat.S_IMODE(info.st_mode) != mode
+                        or info.st_uid != uid or info.st_gid != gid):
+                    raise OSError("restored file differs from prior state")
+            finally:
+                tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            problems.append(f"rollback failed for {name}: {exc}")
     return problems
 
 
-def verify_installed(dest_dir: Path, expected: dict) -> list:
+def verify_installed(dest_dir: Path, expected: dict, expected_uid: int = 0) -> list:
     """Verify ownership, mode and digest of every installed file."""
     problems = []
     for name, digest in expected.items():
@@ -275,8 +305,8 @@ def verify_installed(dest_dir: Path, expected: dict) -> list:
         mode = stat.S_IMODE(info.st_mode)
         if mode != INSTALLED_MODE:
             problems.append(f"{name}: installed mode is {mode:04o}, expected {INSTALLED_MODE:04o}")
-        if info.st_uid != 0:
-            problems.append(f"{name}: installed owner is uid {info.st_uid}, expected root")
+        if info.st_uid != expected_uid:
+            problems.append(f"{name}: installed owner is uid {info.st_uid}, expected {expected_uid}")
         actual = sha256(target)
         if actual != digest:
             problems.append(f"{name}: installed digest {actual[:16]}... != expected {digest[:16]}...")
@@ -297,11 +327,16 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
     print("=== Traefik Provider Installation ===")
     print(f"Application data root: {apps_data}")
     print(f"Provider directory:    {dest_dir}")
-    print(f"Mode: {'DRY RUN' if dry_run else 'WRITE (requires root)'}")
+    print(f"Mode: {'DRY RUN' if dry_run else 'WRITE (' + platform.system() + ')'}")
     print()
 
     # 1. Validate the destination before touching anything.
-    problems = destination_problems(dest_dir)
+    try:
+        install_uid = install_owner(not dry_run)
+    except PermissionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    problems = destination_problems(dest_dir, install_uid)
     if problems:
         print("Error: unsafe destination directory:", file=sys.stderr)
         for problem in problems:
@@ -323,6 +358,9 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
             return 1
         expected[name] = digest
 
+    if len(files) != len(APPROVED_FILENAMES) or set(expected) != set(APPROVED_FILENAMES):
+        print("Error: exactly the three approved provider files are required", file=sys.stderr)
+        return 1
     # 3. Preflight: reject if unknown entries exist (never deleted).
     names = [name for name, _, _ in files]
     unexpected = unexpected_entries(dest_dir)
@@ -332,12 +370,27 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
             print(f"  - {entry.name} (operator must inspect/remove manually)", file=sys.stderr)
         return 1
 
+    # Validate the complete candidate set BEFORE publishing to the watched directory.
+    with tempfile.TemporaryDirectory(prefix="servicehub-provider-validate-") as preview_dir:
+        preview = Path(preview_dir)
+        for name, source, _ in files:
+            (preview / name).write_bytes(source.read_bytes())
+        candidate_errors = validate_candidate_config(preview, names)
+        if candidate_errors:
+            for error in candidate_errors:
+                print(f"Error: {error}", file=sys.stderr)
+            return 1
+
     # 4. Read prior state for potential rollback
     prior = {}
     for name in names:
         target = dest_dir / name
-        if target.is_file() and not target.is_symlink():
-            prior[name] = (target.read_bytes(), stat.S_IMODE(target.stat().st_mode))
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            print(f"Error: unsafe existing destination: {target}", file=sys.stderr)
+            return 1
+        if target.is_file():
+            prior[name] = (target.read_bytes(), stat.S_IMODE(target.stat().st_mode),
+                           target.stat().st_uid, target.stat().st_gid)
 
     print("Planned files:")
     for name, source, digest in files:
@@ -348,11 +401,7 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         print("Dry run complete — nothing installed.")
         return 0
 
-    if os.geteuid() != 0:
-        print("Error: --write requires root", file=sys.stderr)
-        return 1
-
-    # 5. Stage all files atomically (write to .tmp then rename)
+    # 5. Publish each prevalidated file with atomic per-file rename.
     staged = []
     for name, source, _digest in files:
         target = dest_dir / name
@@ -367,16 +416,17 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
             if os.geteuid() == 0:
                 try:
                     os.chown(str(tmp), 0, os.stat(str(dest_dir)).st_gid)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    raise OSError(f"cannot set protected ownership: {exc}") from exc
             os.replace(str(tmp), str(target))
             staged.append(name)
             print(f"  installed: {name}")
         except BaseException:
             tmp.unlink(missing_ok=True)
             # Restore prior state for any already staged in this attempt
-            rollback_to_prior(dest_dir, prior)
-            raise
+            failures = rollback_to_prior(dest_dir, prior, names)
+            print(f"Error: install failed; rollback errors: {failures}", file=sys.stderr)
+            return 1
 
     # 6. Validate the combined candidate configuration
     config_problems = validate_candidate_config(dest_dir, names)
@@ -384,18 +434,18 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         print("Error: candidate configuration invalid — rolling back", file=sys.stderr)
         for problem in config_problems:
             print(f"  - {problem}", file=sys.stderr)
-        rollback_to_prior(dest_dir, prior)
-        print("Rollback attempted.")
+        failures = rollback_to_prior(dest_dir, prior, names)
+        print(f"Rollback {'FAILED: ' + str(failures) if failures else 'verified'}.")
         return 1
 
     # 7. Verify ownership, mode and digest AFTER the install.
-    problems = verify_installed(dest_dir, expected)
+    problems = verify_installed(dest_dir, expected, install_uid)
     if problems:
         print("Error: post-install verification failed — rolling back", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
-        rollback_to_prior(dest_dir, prior)
-        print("Rollback attempted.")
+        failures = rollback_to_prior(dest_dir, prior, names)
+        print(f"Rollback {'FAILED: ' + str(failures) if failures else 'verified'}.")
         return 1
 
     # 8. Success
@@ -416,7 +466,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true",
                         help="Print the plan without installing (default)")
     parser.add_argument("--write", action="store_true",
-                        help="Install the files (requires root)")
+                        help="Install files (Linux: root; macOS: secure user-owned directory)")
     args = parser.parse_args()
 
     if not args.file:

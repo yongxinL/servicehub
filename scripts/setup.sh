@@ -107,6 +107,36 @@ APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '='
 APPS_DATA="${APPS_DATA/#\~/$HOME}"
 ACME_FILE="${APPS_DATA:-$HOME/Documents/containerd}/shared/certs/acme.json"
 
+# Cross-platform host helpers. OrbStack containers run Linux, but host firewall
+# enforcement is NOT available through the macOS shell.
+servicehub_is_macos() { [ "$(uname -s)" = "Darwin" ]; }
+servicehub_sha256() {
+    python3 - "$1" <<'PYHASH'
+import hashlib, sys
+with open(sys.argv[1], 'rb') as handle:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+        digest.update(chunk)
+print(digest.hexdigest())
+PYHASH
+}
+servicehub_stat() {
+    python3 - "$1" <<'PYSTAT'
+import os, stat, sys
+info = os.stat(sys.argv[1], follow_symlinks=False)
+if not stat.S_ISDIR(info.st_mode):
+    raise SystemExit(1)
+print(f"{stat.S_IMODE(info.st_mode):o} {info.st_uid}")
+PYSTAT
+}
+servicehub_outbound_unsupported() {
+    if servicehub_is_macos; then
+        echo "Error: Linux host firewall enforcement is unsupported on macOS/OrbStack." >&2
+        echo "Inbound Traefik installation remains available via --apply-inbound." >&2
+        return 0
+    fi
+    return 1
+}
 # ---------------------------------------------------------------------------
 # Argument validation — BEFORE any side effect.
 #
@@ -488,6 +518,10 @@ runtime_integration_gate() {
         missing+=("runtime policy missing: $runtime_policy")
     fi
 
+    if servicehub_is_macos && [ "$component" != "inbound" ]; then
+        echo "Error: outbound runtime integration is unsupported on macOS" >&2
+        return 1
+    fi
     if [ "$component" != "outbound" ]; then
         # The provider must serve the generated runtime file from the
         # dedicated provider directory.
@@ -803,7 +837,7 @@ apply_inbound_provider() {
 
     # Compute digests for the narrow installer
     local candidate_digest
-    candidate_digest=$(sha256sum "$candidate_file" | awk '{print $1}')
+    candidate_digest=$(servicehub_sha256 "$candidate_file")
     echo "Candidate compiled: $candidate_file (mode 0600, sha256 ${candidate_digest:0:16}...)"
 
     # 5. Prepare static middleware digests
@@ -821,13 +855,13 @@ apply_inbound_provider() {
             return 1
         fi
         local digest
-        digest=$(sha256sum "$src" | awk '{print $1}')
+        digest=$(servicehub_sha256 "$src")
         mw_digests+=("${mw}:${src}:${digest}")
         echo "  middleware: $mw (sha256 ${digest:0:16}...)"
     done
 
-    # 6. Install the provider directory using the narrow privileged installer
-    echo "Installing Traefik provider directory (requires root)..."
+    # 6. Install using platform-specific privilege mode and the same safe installer
+    echo "Installing Traefik provider directory..."
     local installer="${SCRIPT_DIR}/install-traefik-config.py"
     if [ ! -f "$installer" ]; then
         rm -rf "$candidate_dir"
@@ -840,13 +874,28 @@ apply_inbound_provider() {
         provider_args+=("--file" "$spec")
     done
 
-    if ! sudo env -i \
-        PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-        HOME=/root \
-        python3 "$installer" --write "${provider_args[@]}"; then
-        rm -rf "$candidate_dir"
-        echo "Error: provider installation failed" >&2
-        return 1
+    # Install Traefik provider configuration
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        # macOS / OrbStack: install without sudo
+        echo "Installing Traefik provider (macOS, no sudo)..."
+
+        if ! python3 "$installer" --write "${provider_args[@]}"; then
+            rm -rf "$candidate_dir"
+            echo "Error: Traefik provider installation failed" >&2
+            return 1
+        fi
+    else
+        # Linux / Ubuntu: preserve protected installation
+        echo "Installing Traefik provider (Linux, protected sudo)..."
+
+        if ! sudo env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME=/root \
+            python3 "$installer" --write "${provider_args[@]}"; then
+            rm -rf "$candidate_dir"
+            echo "Error: protected Traefik provider installation failed" >&2
+            return 1
+        fi
     fi
 
     # 7. Verify the running Traefik has loaded the expected configuration
@@ -913,6 +962,7 @@ apply_inbound_provider() {
 }
 
 apply_outbound() {
+    if servicehub_outbound_unsupported; then return 1; fi
     echo "=== Apply Outbound Policy (Firewall) ==="
 
     # 0. Ensure runtime policy exists (initialize if missing)
@@ -989,6 +1039,7 @@ apply_outbound() {
 }
 
 refresh_security() {
+    if servicehub_outbound_unsupported; then return 1; fi
     echo "=== ServiceHub Security Refresh ==="
 
     # 0. Ensure runtime policy exists (initialize if missing)
@@ -1214,7 +1265,10 @@ validate_only() {
 
     # 6. Required commands
     echo -n "  Required commands... "
-    local cmds=("docker" "python3" "iptables" "ipset" "sudo")
+    local cmds=("docker" "python3")
+    if ! servicehub_is_macos; then
+        cmds+=("iptables" "ipset" "sudo")
+    fi
     local missing=()
     for cmd in "${cmds[@]}"; do
         command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
@@ -1233,7 +1287,11 @@ validate_only() {
     for p in "${paths[@]}"; do
         if [ -d "$p" ]; then
             local mode
-            mode=$(stat -c "%a" "$p" 2>/dev/null || echo "0")
+            mode=$(servicehub_stat "$p" 2>/dev/null | awk '{print $1}')
+            if [ -z "$mode" ]; then
+                insecure_paths+=("$p (stat failed)")
+                continue
+            fi
             # Group/other writable is insecure. Root-owned 0750 is fine:
             # the operator reaches it through a narrow sudo operation.
             if [ $(( 8#${mode} & 8#022 )) -ne 0 ]; then
@@ -1281,11 +1339,13 @@ validate_only() {
     local dir_security="PASS"
     if [ -d "${APPS_DATA}/shared/gateway" ]; then
         local info
-        info=$(stat -c "%a %u" "${APPS_DATA}/shared/gateway" 2>/dev/null || echo "0 0")
+        info=$(servicehub_stat "${APPS_DATA}/shared/gateway" 2>/dev/null || true)
         local mode owner
         mode=$(echo "$info" | awk '{print $1}')
         owner=$(echo "$info" | awk '{print $2}')
-        if [[ "$mode" =~ ^...[2367]$ ]] || [[ "$mode" =~ ^....[2367]$ ]]; then
+        if [ -z "$mode" ]; then
+            dir_security="FAIL (stat unavailable)"
+        elif [ $(( 8#$mode & 8#022 )) -ne 0 ]; then
             dir_security="FAIL (group/other-writable)"
         elif [ "$owner" = "0" ]; then
             dir_security="ROOT-OWNED (operator uses sudo for write)"
@@ -1315,7 +1375,10 @@ validate_only() {
         echo "  Traefik provider mount: PENDING (Traefik still serves shared/traefik/advanced only)"
     fi
 
-    if [ -f "$PROTECTED_EXECUTOR" ]; then
+    if servicehub_is_macos; then
+        echo "  Outbound enforcement: UNSUPPORTED (macOS/OrbStack host)"
+        echo "  Protected outbound executor: NOT APPLICABLE"
+    elif [ -f "$PROTECTED_EXECUTOR" ]; then
         echo "  Protected outbound executor: PRESENT ($PROTECTED_EXECUTOR)"
     else
         echo "  Protected outbound executor: MISSING"
@@ -1337,12 +1400,16 @@ validate_only() {
     if ! docker compose config 2>/dev/null | grep -q "target: /traefik/config/gateway"; then
         activation_ready=false
     fi
-    if [ ! -f "$PROTECTED_EXECUTOR" ]; then
+    if ! servicehub_is_macos && [ ! -f "$PROTECTED_EXECUTOR" ]; then
         activation_ready=false
     fi
 
     if [ "$activation_ready" = true ]; then
-        echo "Runtime activation readiness: READY"
+        if servicehub_is_macos; then
+            echo "Runtime activation readiness: INBOUND READY (outbound unsupported)"
+        else
+            echo "Runtime activation readiness: READY"
+        fi
     else
         echo "Runtime activation readiness: PENDING (see above for missing prerequisites)"
     fi
@@ -1383,6 +1450,11 @@ status_summary() {
     python3 "$SCRIPT_DIR/security-policy.py" status
 
     # Outbound: use executor status with privileged read-only inspection
+    if servicehub_is_macos; then
+        echo "=== Outbound Status ==="
+        echo "state: UNSUPPORTED (macOS/OrbStack host; no host firewall enforcement)"
+        return 0
+    fi
     APPS_DATA=$(grep -E '^APPS_DATA=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d '=' -f2- | tr -d '"')
     APPS_DATA="${APPS_DATA/#\~/$HOME}"
     local plan_file
@@ -1545,6 +1617,7 @@ check_keystone() {
 # ============================================================================
 
 install_outbound_executor() {
+    if servicehub_outbound_unsupported; then return 1; fi
     echo "=== Protected Outbound Executor Installation ==="
     echo ""
     echo "Installs root-owned, non-user-writable copies of:"
@@ -1638,12 +1711,14 @@ runtime_readiness_report() {
         fi
     fi
     echo "Traefik provider: $provider_state"
-    if [[ "$provider_state" != "ACTIVE" ]]; then
+    if [[ "$provider_state" == "PENDING" || "$provider_state" == "MOUNT PRESENT"* ]]; then
         all_ready=false
     fi
 
     # Protected outbound executor
-    if [ -f "$PROTECTED_EXECUTOR" ] && [ ! -w "$PROTECTED_EXECUTOR" ]; then
+    if servicehub_is_macos; then
+        echo "Protected outbound executor: NOT APPLICABLE (macOS)"
+    elif [ -f "$PROTECTED_EXECUTOR" ] && [ ! -w "$PROTECTED_EXECUTOR" ]; then
         echo "Protected outbound executor: READY"
     else
         echo "Protected outbound executor: MISSING"
@@ -1661,19 +1736,19 @@ runtime_readiness_report() {
         echo "  bash scripts/setup.sh"
         echo "  (initializes the runtime policy if missing)"
     fi
-    if [ "$provider_state" != "ACTIVE" ]; then
+    if [[ "$provider_state" != "ACTIVE"* ]]; then
         if ! docker compose config 2>/dev/null | grep -q "target: /traefik/config/gateway"; then
             echo "  Apply the Traefik provider mount change, then recreate routetraefik"
         elif [ ! -f "${APPS_DATA}/shared/gateway/provider/traefik-config-runtime.yml" ]; then
             echo "  bash scripts/setup.sh --apply-inbound"
-            echo "  (installs the provider files; sudo will be requested for the protected installation)"
+            echo "  (macOS: user-owned installation; Linux: protected sudo installation)"
         else
             echo "  Recreate routetraefik so the running container picks up the provider mount"
         fi
     fi
-    if [ ! -f "$PROTECTED_EXECUTOR" ] || [ -w "$PROTECTED_EXECUTOR" ]; then
+    if ! servicehub_is_macos && { [ ! -f "$PROTECTED_EXECUTOR" ] || [ -w "$PROTECTED_EXECUTOR" ]; }; then
         echo "  bash scripts/setup.sh --install-outbound-executor"
-        echo "  (sudo will be requested for the protected installation)"
+        echo "  (Linux: sudo required for protected installation)"
     fi
     echo ""
     echo "No outbound firewall changes were made."

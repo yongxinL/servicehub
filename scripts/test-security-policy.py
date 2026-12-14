@@ -2563,6 +2563,9 @@ def test_setup_validate_only_succeeds_on_protected_dir():
             f'RUNTIME_DIR="{tmp}/runtime"\n'
             "mkdir -p \"$RUNTIME_DIR\"\n"
             "validate_env() { return 0; }\n"
+              "servicehub_is_macos() { [ \"$(uname -s)\" = \"Darwin\" ]; }\n"
+              "servicehub_stat() { python3 -c 'import os,stat,sys; s=os.stat(sys.argv[1]); print(oct(stat.S_IMODE(s.st_mode))[2:],s.st_uid)' \"$1\"; }\n"
+              "docker() { if [ \"$1\" = compose ]; then echo 'target: /traefik/config/gateway'; fi; return 0; }\n"
             f"validate_only() {{\n{body}\n}}\n"
             "validate_only\n")
 
@@ -2599,6 +2602,9 @@ def test_setup_validate_only_fails_on_insecure_dir():
                 f'RUNTIME_DIR="{tmp}/runtime"\n'
                 "mkdir -p \"$RUNTIME_DIR\"\n"
                 "validate_env() { return 0; }\n"
+              "servicehub_is_macos() { [ \"$(uname -s)\" = \"Darwin\" ]; }\n"
+              "servicehub_stat() { python3 -c 'import os,stat,sys; s=os.stat(sys.argv[1]); print(oct(stat.S_IMODE(s.st_mode))[2:],s.st_uid)' \"$1\"; }\n"
+              "docker() { if [ \"$1\" = compose ]; then echo 'target: /traefik/config/gateway'; fi; return 0; }\n"
                 f"validate_only() {{\n{body}\n}}\n"
                 "validate_only\n")
             (Path(tmp) / ".env").write_text(f"APPS_DATA={apps_data}\n")
@@ -2667,21 +2673,26 @@ def traefik_installer_fixture(tmp):
 
 
 def test_install_traefik_dry_run_manifest():
-    """The installer dry-run lists the approved files and changes nothing."""
+    """Dry-run validates the complete three-file provider manifest."""
+    import hashlib
     with tempfile.TemporaryDirectory() as tmp:
         apps_data, provider = traefik_installer_fixture(tmp)
-        src = Path(tmp) / "candidate.yml"
-        src.write_text("http:\n  routers: {}\n")
-        D = "45a70e055604376f93d8b51a82e2dc2d1fe3c79e2c81541a2409884888aafd01"
-        code, out, err = run_cmd([sys.executable, str(INSTALLER_TRAEFIK), "--dry-run",
-                                   "--apps-data", str(apps_data),
-                                   "--file", f"traefik-config-runtime.yml:{src}:{D}"])
+        specs = []
+        for name, body in (
+            ("traefik-config-runtime.yml", "http:\n  routers: {}\n"),
+            ("middlewares-security.yml", "http:\n  middlewares: {}\n"),
+            ("middlewares-authentik.yml", "http:\n  middlewares: {}\n"),
+        ):
+            source = Path(tmp) / ("source-" + name)
+            source.write_text(body)
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            specs.extend(["--file", f"{name}:{source}:{digest}"])
+        code, out, err = run_cmd([sys.executable, str(INSTALLER_TRAEFIK),
+                                  "--dry-run", "--apps-data", str(apps_data), *specs])
         check("installer dry-run exits 0", code == 0, err or out)
-        check("dry-run lists traefik-config-runtime.yml",
-              "traefik-config-runtime.yml" in out, out)
+        check("dry-run lists traefik-config-runtime.yml", "traefik-config-runtime.yml" in out, out)
         check("dry-run states nothing installed", "nothing installed" in out, out)
         check("dry-run installed nothing", not list(provider.iterdir()), str(list(provider.iterdir())))
-
 
 def test_install_traefik_excludes_unapproved():
     """Only approved filenames may be installed."""
@@ -2778,6 +2789,28 @@ def test_install_traefik_rejects_group_writable_dest():
 # ========================================================================
 # Protected executor installation (Phase C)
 # ========================================================================
+
+def test_traefik_installer_platform_safety():
+    """Linux non-root is rejected; arbitrary symlinks remain forbidden."""
+    import unittest.mock as mock
+    spec = importlib.util.spec_from_file_location("traefik_installer_fixture", INSTALLER_TRAEFIK)
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    with mock.patch.object(installer.platform, "system", return_value="Linux"), \
+         mock.patch.object(installer.os, "geteuid", return_value=12345):
+        try:
+            installer.install_owner(True)
+            check("Linux non-root write rejected", False)
+        except PermissionError:
+            check("Linux non-root write rejected", True)
+    with tempfile.TemporaryDirectory() as tmp:
+        real = Path(tmp) / "real"
+        (real / "shared/gateway/provider").mkdir(parents=True)
+        link = Path(tmp) / "linked"
+        link.symlink_to(real, target_is_directory=True)
+        problems = installer.destination_problems(link / "shared/gateway/provider")
+        check("arbitrary parent symlink rejected", any("symlink" in p for p in problems), str(problems))
+
 
 def test_install_executor_dry_run_manifest():
     """The installer dry-run lists the reviewed closure and changes nothing."""
@@ -3673,6 +3706,7 @@ def main():
     test_setup_provider_directory_is_dedicated()
     test_setup_provider_directory_contains_only_runtime_yaml()
     test_install_traefik_dry_run_manifest()
+    test_traefik_installer_platform_safety()
     test_install_traefik_excludes_unapproved()
     test_install_traefik_rejects_symlink_source()
     test_install_traefik_rejects_bad_digest()
