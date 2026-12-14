@@ -104,3 +104,4 @@ services:
             - /var/run/docker.sock:/var/run/docker.sock:ro
             - ${APPS_DATA}/shared/gateway/provider:/traefik/config/gateway:ro
             - ${APPS_DATA}/shared/certs:/letsencrypt
+            - ../shared/traefik/advanced/selfsigncert:/traefik/config/advanced/selfsigncert:ro

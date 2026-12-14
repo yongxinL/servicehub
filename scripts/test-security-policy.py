@@ -3543,6 +3543,29 @@ def test_installer_atomic_with_rollback():
           "import_isolation_check" in source)
 
 
+def test_optional_tls_manifest():
+    import hashlib
+    spec = importlib.util.spec_from_file_location("tls_installer", INSTALLER_TRAEFIK)
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "shared/gateway/provider").mkdir(parents=True)
+        (root / "shared/gateway/provider").chmod(0o700)
+        files = []
+        for name, text in (("traefik-config-runtime.yml", "http:\n  routers: {}\n"),
+                           ("middlewares-security.yml", "http:\n  middlewares: {}\n"),
+                           ("middlewares-authentik.yml", "http:\n  middlewares: {}\n"),
+                           ("certificates.yml", "tls:\n  stores:\n    default:\n      defaultCertificate:\n        certFile: /traefik/config/advanced/selfsigncert/selfcert.pem\n        keyFile: /traefik/config/advanced/selfsigncert/selfcert.key\n")):
+            path = root / name
+            path.write_text(text)
+            files.append((name, path, hashlib.sha256(path.read_bytes()).hexdigest()))
+        check("ACME manifest accepted", installer.install(root, files[:3], True) == 0)
+        check("self-signed manifest accepted", installer.install(root, files, True) == 0)
+        files[-1][1].write_text("tls:\n  stores: {}\n")
+        check("invalid TLS schema rejected", bool(installer.validate_candidate_config(root, [n for n,_,_ in files])))
+    check("certificate mount read-only", "/traefik/config/advanced/selfsigncert:ro" in (ROOT / "compose/route.yml").read_text())
+
 def main():
     module = load_module()
 
@@ -3706,6 +3729,7 @@ def main():
     test_setup_provider_directory_is_dedicated()
     test_setup_provider_directory_contains_only_runtime_yaml()
     test_install_traefik_dry_run_manifest()
+    test_optional_tls_manifest()
     test_traefik_installer_platform_safety()
     test_install_traefik_excludes_unapproved()
     test_install_traefik_rejects_symlink_source()

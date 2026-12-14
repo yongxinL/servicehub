@@ -860,6 +860,39 @@ apply_inbound_provider() {
         echo "  middleware: $mw (sha256 ${digest:0:16}...)"
     done
 
+    # Existing CERTRESOLVER controls certificate selection.
+    local resolver
+    resolver=$(grep -E '^CERTRESOLVER=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\"')
+    if [ "$resolver" != "letsencrypt" ] && [ -n "$resolver" ]; then
+        rm -rf "$candidate_dir"
+        echo "Error: CERTRESOLVER must be letsencrypt or empty" >&2
+        return 1
+    fi
+    local certificate_spec=""
+    if [ -z "$resolver" ]; then
+        local certdir="${advanced_source}/selfsigncert"
+        local certconfig="${advanced_source}/certificates.yml"
+        if [ ! -f "$certdir/selfcert.pem" ] || [ ! -f "$certdir/selfcert.key" ] || [ ! -f "$certconfig" ]; then
+            rm -rf "$candidate_dir"
+            echo "Error: self-signed certificate files missing" >&2
+            return 1
+        fi
+        if ! openssl x509 -in "$certdir/selfcert.pem" -noout >/dev/null 2>&1 || \
+           ! openssl pkey -in "$certdir/selfcert.key" -passin pass: -noout >/dev/null 2>&1; then
+            rm -rf "$candidate_dir"
+            echo "Error: certificate/key invalid" >&2
+            return 1
+        fi
+        local certpub keypub
+        certpub=$(openssl x509 -in "$certdir/selfcert.pem" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | openssl dgst -sha256)
+        keypub=$(openssl pkey -in "$certdir/selfcert.key" -passin pass: -pubout -outform DER 2>/dev/null | openssl dgst -sha256)
+        if [ -z "$certpub" ] || [ "$certpub" != "$keypub" ]; then
+            rm -rf "$candidate_dir"
+            echo "Error: certificate/key mismatch" >&2
+            return 1
+        fi
+        certificate_spec="certificates.yml:${certconfig}:$(servicehub_sha256 "$certconfig")"
+    fi
     # 6. Install using platform-specific privilege mode and the same safe installer
     echo "Installing Traefik provider directory..."
     local installer="${SCRIPT_DIR}/install-traefik-config.py"
@@ -874,6 +907,9 @@ apply_inbound_provider() {
         provider_args+=("--file" "$spec")
     done
 
+    if [ -n "$certificate_spec" ]; then
+        provider_args+=("--file" "$certificate_spec")
+    fi
     # Install Traefik provider configuration
     if [[ "$(uname -s)" == "Darwin" ]]; then
         # macOS / OrbStack: install without sudo

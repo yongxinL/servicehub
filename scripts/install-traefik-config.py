@@ -54,6 +54,7 @@ APPROVED_FILENAMES = (
     "traefik-config-runtime.yml",
     "middlewares-security.yml",
     "middlewares-authentik.yml",
+    "certificates.yml",
 )
 
 # The installed mode. The generated runtime file embeds the Basic Auth
@@ -232,6 +233,16 @@ def validate_candidate_config(dest_dir: Path, names: list) -> list:
         except _yaml.YAMLError as exc:
             problems.append(f"{name}: invalid YAML: {exc}")
             continue
+        if not isinstance(doc, dict):
+            problems.append(f"{name}: YAML root must be a mapping")
+            continue
+        if name == "certificates.yml":
+            expected_tls = {"tls": {"stores": {"default": {"defaultCertificate": {
+                "certFile": "/traefik/config/advanced/selfsigncert/selfcert.pem",
+                "keyFile": "/traefik/config/advanced/selfsigncert/selfcert.key",
+            }}}}}
+            if doc != expected_tls:
+                problems.append("certificates.yml: unexpected TLS schema or certificate paths")
         docs[name] = doc
 
     seen_routers = {}
@@ -358,8 +369,8 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
             return 1
         expected[name] = digest
 
-    if len(files) != len(APPROVED_FILENAMES) or set(expected) != set(APPROVED_FILENAMES):
-        print("Error: exactly the three approved provider files are required", file=sys.stderr)
+    if len(files) != len(expected) or not (set(APPROVED_FILENAMES) - {"certificates.yml"}).issubset(expected):
+        print("Error: three required files and optional certificates.yml expected", file=sys.stderr)
         return 1
     # 3. Preflight: reject if unknown entries exist (never deleted).
     names = [name for name, _, _ in files]
@@ -381,9 +392,9 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
                 print(f"Error: {error}", file=sys.stderr)
             return 1
 
-    # 4. Read prior state for potential rollback
+    # 4. Read prior state including optional TLS config for rollback
     prior = {}
-    for name in names:
+    for name in sorted(set(names) | {"certificates.yml"}):
         target = dest_dir / name
         if target.is_symlink() or (target.exists() and not target.is_file()):
             print(f"Error: unsafe existing destination: {target}", file=sys.stderr)
@@ -402,6 +413,9 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         return 0
 
     # 5. Publish each prevalidated file with atomic per-file rename.
+    rollback_names = sorted(set(names) | {"certificates.yml"})
+    if "certificates.yml" not in expected:
+        (dest_dir / "certificates.yml").unlink(missing_ok=True)
     staged = []
     for name, source, _digest in files:
         target = dest_dir / name
@@ -424,7 +438,7 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         except BaseException:
             tmp.unlink(missing_ok=True)
             # Restore prior state for any already staged in this attempt
-            failures = rollback_to_prior(dest_dir, prior, names)
+            failures = rollback_to_prior(dest_dir, prior, rollback_names)
             print(f"Error: install failed; rollback errors: {failures}", file=sys.stderr)
             return 1
 
@@ -434,7 +448,7 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         print("Error: candidate configuration invalid — rolling back", file=sys.stderr)
         for problem in config_problems:
             print(f"  - {problem}", file=sys.stderr)
-        failures = rollback_to_prior(dest_dir, prior, names)
+        failures = rollback_to_prior(dest_dir, prior, rollback_names)
         print(f"Rollback {'FAILED: ' + str(failures) if failures else 'verified'}.")
         return 1
 
@@ -444,7 +458,7 @@ def install(apps_data: Path, files: list, dry_run: bool = True) -> int:
         print("Error: post-install verification failed — rolling back", file=sys.stderr)
         for problem in problems:
             print(f"  - {problem}", file=sys.stderr)
-        failures = rollback_to_prior(dest_dir, prior, names)
+        failures = rollback_to_prior(dest_dir, prior, rollback_names)
         print(f"Rollback {'FAILED: ' + str(failures) if failures else 'verified'}.")
         return 1
 
