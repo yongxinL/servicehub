@@ -4,7 +4,7 @@
 # Domain files are loaded via `include` (Compose 2.20+).
 #
 #   compose/route.yml   route*   Edge routing + TLS termination (Traefik)
-#   compose/infra.yml   infra*   Databases (MariaDB + PostgreSQL) + Authentik identity
+#   compose/infra.yml   infra*   Databases (MariaDB + PostgreSQL) + Pocket ID identity
 #   compose/devops.yml  devops*  Source control + CI (Forgejo + Actions runner)
 #   compose/webapp.yml  webapp*  Homepage / CMS + cloud drive (WordPress + oCIS)
 # Per ADR-009 the AI platform (compose/aiserv.yml) and mail platform
