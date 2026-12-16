@@ -19,6 +19,8 @@ services:
             args:
                 - IMAGE_TAG=${SOURCECODE_TAG}
         depends_on:
+            routetraefik:
+                condition: service_healthy
             inframariadb:
                 condition: service_healthy
         environment:

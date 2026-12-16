@@ -21,7 +21,7 @@ Forgejo Actions provides the stack's CI/CD — including the deployment of Servi
 | Image tag | `SOURCECODE_TAG` (default `16`) |
 | Volume ownership | `1000:1000` (normally by `devopsforgejoinit`) |
 | Health check | `curl -fsS http://localhost:3000/api/healthz` every 30 s (20 s startup delay) |
-| Depends on | `inframariadb` (healthy), `infraauth` (healthy) |
+| Depends on | `inframariadb` (healthy) |
 
 ## Configuration
 
@@ -216,7 +216,7 @@ docker compose logs -f devopsrunner
 ## Security hardening
 
 - **Edge protection** — the router carries `secure-chain` (rate limit + security headers); compose sets `FORGEJO__service__DISABLE_REGISTRATION=true`, so accounts are created by admins only. See [Traefik — Security middlewares](traefik.md#security-middlewares).
-- **Delegate sign-in to Authentik** — configure an OAuth2/OIDC source (Site Administration → Identity & Access → OAuth2) pointing at the `infraauth` issuer; MFA policies configured in Authentik then apply to Forgejo logins too. Keep one local admin as break-glass with 2FA enabled (Authentication → Security → 2FA).
+- **Delegate sign-in to Pocket ID (interim) or Keystone OIDC (long-term, ADR-012)** — configure an OAuth2/OIDC source (Site Administration → Identity & Access → OAuth2) pointing at the Pocket ID issuer (`https://${IDENTITY_DOMAIN}`); MFA policies configured in Pocket ID (passkeys) then apply to Forgejo logins. Keep one local admin as break-glass with 2FA enabled (Authentication → Security → 2FA). The long-term target is Keystone OIDC on WordPress per ADR-012.
 - **Runner secret scope** — `SOURCECODE_RUNNER_SECRET` is only valid for runner registration; rotate it from Site Administration → Actions → Runners if it leaks.
 
 ### Reset (destructive)
@@ -242,5 +242,5 @@ docker compose up -d devopsforgejo devopsrunner
 
 - [Deployment guide](../runbooks/DEPLOYMENT.md) — deploy workflow and secrets
 - [Backup and restore](../runbooks/BACKUP-RESTORE.md) — shared-runner backup scope, targets, and recovery
-- [PostgreSQL](postgresql.md) — database backend
+- [MariaDB](mariadb.md) — database backend (ADR-012)
 - [Root README — Architecture](../../../README.md#architecture-overview)
