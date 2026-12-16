@@ -53,7 +53,6 @@ from pathlib import Path
 APPROVED_FILENAMES = (
     "traefik-config-runtime.yml",
     "middlewares-security.yml",
-    "middlewares-authentik.yml",
     "certificates.yml",
 )
 

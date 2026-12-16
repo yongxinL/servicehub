@@ -67,7 +67,6 @@ echo
 # ---------------------------------------------------------------------------
 mkdir -p "$FIXTURE/advanced" "$FIXTURE/gateway/provider"
 cp "$ROOT/shared/traefik/advanced/middlewares-security.yml" "$FIXTURE/advanced/"
-cp "$ROOT/shared/traefik/advanced/middlewares-authentik.yml" "$FIXTURE/advanced/"
 
 cat > "$FIXTURE/gateway/provider/traefik-config-runtime.yml" <<'EOF'
 http:
@@ -107,7 +106,6 @@ EOF
 # target only resolves inside the container, so the host-side static
 # validation could not check it.
 cp "$ROOT/shared/traefik/advanced/middlewares-security.yml" "$FIXTURE/gateway/provider/"
-cp "$ROOT/shared/traefik/advanced/middlewares-authentik.yml" "$FIXTURE/gateway/provider/"
 
 echo "Provider directory (the ONLY watched provider directory):"
 for f in "$FIXTURE/gateway/provider"/*; do

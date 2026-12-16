@@ -34,6 +34,8 @@ related_documents:
 | Local infrastructure | `aiserv` (Hermes, 9Router, llama.cpp, Open WebUI) | Local infrastructure; entrypoint for local deployment is an open follow-up |
 | Relocated mail platform | `mailsv` (Stalwart and Bulwark) | Outside the OCI deployment and ADR-010 observability scope |
 
+**Note:** The default OCI stack now includes `infrapocketid` (Pocket ID identity), `aiserv9router` (9Router AI gateway, ADR-011), and `devopscodeagent` (Claude Code over SSH). Forgejo (`devopsforgejo`) uses MariaDB (ADR-012). WordPress (`webappwpress`) is the default homepage with Keystone OIDC (ADR-012).
+
 [ADR-010](adr/ADR-010-establish-servicehub-observability-platform.md), now Accepted, partially supersedes ADR-009's observability retirement and restores the self-hosted `obsvce` stack to OCI scope. Its Phase 1 deployment and runtime verification remain pending.
 
 The root [docker-compose.yml](../../docker-compose.yml) include set and the `61-deploy.yml` workflow options both reflect this scope. The AI platform compose definition stays in source control so it can be started locally with `docker compose up -d`.
@@ -73,6 +75,8 @@ The repository does not contain evidence that a production deployment, certifica
 7. Run `scripts/setup.sh` to merge new variables and regenerate the admin rules.
 8. On production only, restore `acme.json` only when it is missing on the target (bootstrap-only), to `${APPS_DATA}/shared/certs/acme.json` with root ownership and mode `600`.
 9. Validate the service input against a fixed allowlist (`webappwpress`, `webappconf`, `webappocis`, plus `all`), then run `docker compose up -d --build --no-deps` for it — `all` expands to the default app allowlist (`webappwpress`, `webappocis` with `webappocisinit` first), not to a service-name prefix filter (`aiserv*` and `mailsv*` are excluded; `obsvce*` is deployed manually for Phase 1). `webappconf` is an explicit optional Confluence rollback target (ADR-012) and is never part of `all`. Production deploys are additionally restricted to the `main` branch.
+
+Services outside this allowlist are deployed manually: `infrapocketid` (foundational identity), `aiserv9router` (AI gateway, ADR-011), `devopscodeagent` (development environment).
 
 The workflow validates SSH and rsync availability and target inputs, but it does not perform post-deployment application checks.
 

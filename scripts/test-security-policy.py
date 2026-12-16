@@ -2632,8 +2632,8 @@ def test_setup_provider_directory_is_dedicated():
     content = (ROOT / SETUP).read_text()
     check("provider dir is under gateway",
           'TRAEFIK_PROVIDER_DIR="${TRAEFIK_RUNTIME_DIR}/provider"' in content)
-    check("provider assembly allows only the three runtime files",
-          "traefik-config-runtime.yml|middlewares-security.yml|middlewares-authentik.yml" in content)
+    check("provider assembly allows only the two runtime files",
+          "traefik-config-runtime.yml|middlewares-security.yml" in content)
     check("provider assembly removes unexpected entries",
           "removed unexpected entry" in content)
     compose = (ROOT / "compose" / "route.yml").read_text()
@@ -2673,7 +2673,7 @@ def traefik_installer_fixture(tmp):
 
 
 def test_install_traefik_dry_run_manifest():
-    """Dry-run validates the complete three-file provider manifest."""
+    """Dry-run validates the complete two-file provider manifest (security + runtime)."""
     import hashlib
     with tempfile.TemporaryDirectory() as tmp:
         apps_data, provider = traefik_installer_fixture(tmp)
@@ -2681,7 +2681,6 @@ def test_install_traefik_dry_run_manifest():
         for name, body in (
             ("traefik-config-runtime.yml", "http:\n  routers: {}\n"),
             ("middlewares-security.yml", "http:\n  middlewares: {}\n"),
-            ("middlewares-authentik.yml", "http:\n  middlewares: {}\n"),
         ):
             source = Path(tmp) / ("source-" + name)
             source.write_text(body)
@@ -3555,12 +3554,11 @@ def test_optional_tls_manifest():
         files = []
         for name, text in (("traefik-config-runtime.yml", "http:\n  routers: {}\n"),
                            ("middlewares-security.yml", "http:\n  middlewares: {}\n"),
-                           ("middlewares-authentik.yml", "http:\n  middlewares: {}\n"),
                            ("certificates.yml", "tls:\n  stores:\n    default:\n      defaultCertificate:\n        certFile: /traefik/config/advanced/selfsigncert/selfcert.pem\n        keyFile: /traefik/config/advanced/selfsigncert/selfcert.key\n")):
             path = root / name
             path.write_text(text)
             files.append((name, path, hashlib.sha256(path.read_bytes()).hexdigest()))
-        check("ACME manifest accepted", installer.install(root, files[:3], True) == 0)
+        check("ACME manifest accepted", installer.install(root, files[:2], True) == 0)
         check("self-signed manifest accepted", installer.install(root, files, True) == 0)
         files[-1][1].write_text("tls:\n  stores: {}\n")
         check("invalid TLS schema rejected", bool(installer.validate_candidate_config(root, [n for n,_,_ in files])))

@@ -28,24 +28,26 @@ Project-specific service guides cover build, configuration, and setup. Each guid
 ## Documents
 
 - [9Router (niner)](niner.md) — experimental unified AI gateway (ADR-011).
-- [Authentik](authentik.md) — IdP / SSO, LDAP directory, and OIDC provider.
+- [Authentik](authentik.md) — legacy IdP (preserved for rollback; superseded by Pocket ID).
 - [Bulwark Webmail](../../archive/2026-10-mailsv-removal/docs/operations/services/bulwark.md) — JMAP webmail client (archived; OCI blocks port 25).
-- [Confluence](confluence.md) — homepage / CMS (Data Center).
+- [Code Agent](codeagent.md) — Claude Code over SSH development environment.
+- [Confluence](confluence.md) — optional homepage rollback (Data Center, stopped by default).
 - [FastCRW](fastcrw.md) — optional web-search stack for Hermes Agent.
-- [Forgejo](forgejo.md) — source control host and Actions runner.
+- [Forgejo](forgejo.md) — source control host and Actions runner (MariaDB, ADR-012).
 - [Grafana](grafana.md) — dashboards for metrics and logs.
 - [Hermes Agent](hermesagent.md) — single shared agent workspace and gateway.
-- [9Router](niner.md) — canonical ServiceHub AI gateway (ADR-011).
 - [llama.cpp Chat Inference](llamacpp.md) — local Gemma inference tier.
 - [MariaDB](mariadb.md) — MySQL-compatible database.
-- [oCIS](owncloud.md) — ownCloud Infinite Scale cloud drive.
+- [9Router](niner.md) — canonical ServiceHub AI gateway (ADR-011).
+- [oCIS](owncloud.md) — ownCloud Infinite Scale cloud drive (Pocket ID OIDC interim).
 - [Open WebUI](openwebui.md) — AI platform chat interface.
-- [PostgreSQL](postgresql.md) — primary database.
+- [Pocket ID](pocketid.md) — passkey-based OIDC provider (interim Authentik replacement).
+- [PostgreSQL](postgresql.md) — primary database (ForgeJo on MariaDB per ADR-012).
 - [Stalwart Mail Server](../../archive/2026-10-mailsv-removal/docs/operations/services/stalwart.md) — SMTP / IMAP / JMAP and web admin (archived; OCI blocks port 25).
 - [Traefik](traefik.md) — edge router and TLS termination.
 - [VictoriaLogs](victorialogs.md) — log aggregation.
 - [VictoriaMetrics](victoriametrics.md) — time-series metrics store.
-- [WordPress](wordpress.md) — default homepage and Keystone OIDC provider.
+- [WordPress](wordpress.md) — default homepage and Keystone OIDC provider (long-term IdP, ADR-012).
 
 ## Safe Use
 

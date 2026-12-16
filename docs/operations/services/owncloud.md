@@ -1,14 +1,14 @@
 # oCIS — ServiceHub Cloud Drive
 
-> ownCloud Infinite Scale file synchronisation and sharing, authenticated by Authentik OIDC.
+> ownCloud Infinite Scale file synchronisation and sharing, authenticated by Pocket ID OIDC (interim) targeting Keystone OIDC (long-term, ADR-012).
 
 ## Overview
 
-[ownCloud Infinite Scale (oCIS)](https://doc.owncloud.com/ocis/8.2/) runs as the `webappocis` service in [`compose/webapp.yml`](../../../compose/webapp.yml) and is built from [`shared/owncloud/Dockerfile`](../../../shared/owncloud/Dockerfile) (`FROM owncloud/ocis:${IMAGE_TAG}`). It is routed through Traefik at `https://${CLOUD_DOMAIN}`, stores configuration and file data under `${APPS_DATA}/webapp/ocis`, and delegates sign-in to Authentik.
+[ownCloud Infinite Scale (oCIS)](https://doc.owncloud.com/ocis/8.2/) runs as the `webappocis` service in [`compose/webapp.yml`](../../../compose/webapp.yml) and is built from [`shared/owncloud/Dockerfile`](../../../shared/owncloud/Dockerfile) (`FROM owncloud/ocis:${IMAGE_TAG}`). It is routed through Traefik at `https://${CLOUD_DOMAIN}`, stores configuration and file data under `${APPS_DATA}/webapp/ocis`, and delegates sign-in to Pocket ID (interim Authentik replacement) with Keystone OIDC on WordPress as the long-term target per ADR-012.
 
 The build passes `CLOUD_TAG` to the Dockerfile as `IMAGE_TAG` and tags the result `webappocis:latest`. Its entrypoint initialises `${APPS_DATA}/webapp/ocis/config/ocis.yaml` only when it does not exist, then starts the supported single-container service set and persists configuration separately from file data.
 
-oCIS does not use a ServiceHub PostgreSQL database in this implementation. Authentik stores identity and application state in PostgreSQL; oCIS stores its core state in its local configuration and data directories. See [ADR-006](../../architecture/adr/ADR-006-adopt-ocis-with-local-filesystem-storage.md) for the persistence decision and implementation note.
+oCIS does not use a ServiceHub database in this implementation. Pocket ID stores identity in SQLite; oCIS stores its core state in its local configuration and data directories. See [ADR-006](../../architecture/adr/ADR-006-adopt-ocis-with-local-filesystem-storage.md) for the persistence decision and implementation note.
 
 ## Service Details
 
@@ -23,11 +23,11 @@ oCIS does not use a ServiceHub PostgreSQL database in this implementation. Authe
 | Base image | `owncloud/ocis:${CLOUD_TAG}` |
 | Internal port | 9200 |
 | Public route | `https://${CLOUD_DOMAIN}` |
-| Authentication | Authentik OAuth 2.0 / OIDC |
+| Authentication | Pocket ID OAuth 2.0 / OIDC (Keystone OIDC target per ADR-012) |
 | Configuration | `${APPS_DATA}/webapp/ocis/config` → `/etc/ocis` |
 | File data | `${APPS_DATA}/webapp/ocis/data` → `/var/lib/ocis` |
 | Health check | `curl -fsS http://localhost:9200/status.php` |
-| Database | None for oCIS; Authentik uses ServiceHub PostgreSQL |
+| Database | None for oCIS; Pocket ID uses SQLite |
 
 The oCIS image runs as UID/GID `1000:1000`. `webappocisinit` creates and corrects ownership on both bind-mounted directories before the main service starts.
 
@@ -39,38 +39,34 @@ Set these values in `.env`; [`env.example`](../../../env.example) contains the d
 |---|---|
 | `CLOUD_DOMAIN` | Public oCIS hostname, default `drive.${DOMAIN_NAME}` |
 | `CLOUD_TAG` | Pinned oCIS image tag, default `8.2.0` |
-| `CLOUD_OIDC_ISSUER` | Authentik issuer for the oCIS application |
-| `CLOUD_OIDC_CLIENT_ID` | Public client ID displayed by the Authentik provider |
-| `CLOUD_INSECURE` | Set `true` only when Authentik uses a self-signed certificate |
+| `CLOUD_OIDC_ISSUER` | Pocket ID issuer (`https://${IDENTITY_DOMAIN}`) |
+| `CLOUD_OIDC_CLIENT_ID` | Public client ID displayed by Pocket ID |
+| `CLOUD_INSECURE` | Set `true` only when Pocket ID uses a self-signed certificate |
 
-Do not record the Authentik provider client secret in documentation. The browser client is configured as a public OIDC client and does not require a client secret.
+Do not record the Pocket ID client secret in documentation. The browser client is configured as a public OIDC client and does not require a client secret.
 
-## Authentik OIDC Setup
+## Pocket ID OIDC Setup
 
 Perform this one-time setup before starting `webappocis`:
 
-1. Open the Authentik administration interface at `https://${IDENTITY_DOMAIN}`.
-2. Create an **OAuth2 / OpenID Provider** with these settings:
-   - **Client type:** Public.
-   - **Redirect URIs:**
+1. Open the Pocket ID administration interface at `https://${IDENTITY_DOMAIN}/admin` and enrol an administrator passkey on first boot.
+2. Create an **OIDC Client** with these settings:
+   - **Callback URLs:**
      - `https://${CLOUD_DOMAIN}/oidc-callback.html`
      - `https://${CLOUD_DOMAIN}/oidc-silent-redirect.html`
      - `https://${CLOUD_DOMAIN}/`
    - **Scopes:** `openid`, `profile`, and `email`.
-   - **Signing key:** an approved Authentik signing key.
-3. Create an **Application** linked to that provider:
-   - **Slug:** `ocis`.
-   - **Launch URL:** `https://${CLOUD_DOMAIN}`.
-4. Copy the provider client ID into `CLOUD_OIDC_CLIENT_ID`.
-5. Confirm that `CLOUD_OIDC_ISSUER` matches the provider issuer. With slug `ocis`, the expected form is:
+   - **Public client** (no secret; PKCE enforced).
+3. Copy the client ID into `CLOUD_OIDC_CLIENT_ID`.
+4. Confirm that `CLOUD_OIDC_ISSUER` matches the Pocket ID issuer:
 
    ```text
-   https://${IDENTITY_DOMAIN}/application/o/ocis/
+   https://${IDENTITY_DOMAIN}
    ```
 
-6. Apply the `.env` changes and restart oCIS.
+5. Apply the `.env` changes and restart oCIS.
 
-The oCIS router deliberately does **not** use Traefik forward auth. oCIS performs the OIDC authorization-code flow itself and provisions an oCIS account after the first successful Authentik sign-in.
+The oCIS router deliberately does **not** use Traefik forward auth. oCIS performs the OIDC authorization-code flow itself and provisions an oCIS account after the first successful Pocket ID sign-in.
 
 ## Start and Validate
 
@@ -138,10 +134,10 @@ Upgrades must pin a tested `CLOUD_TAG`, back up both oCIS directories, and recor
 
 ## Security Notes
 
-- Keep `CLOUD_INSECURE=false` when Authentik has a trusted certificate.
+- Keep `CLOUD_INSECURE=false` when Pocket ID has a trusted certificate.
 - Use a public OIDC client with PKCE; do not place a client secret in `.env`.
-- Keep the oCIS route behind `secure-chain`; authentication belongs to oCIS and Authentik rather than Traefik forward auth.
-- Disable public registration in Authentik and assign file-sharing permissions through the approved identity and group model.
+- Keep the oCIS route behind `secure-chain`; authentication belongs to oCIS and Pocket ID rather than Traefik forward auth.
+- Disable public registration in Pocket ID and assign file-sharing permissions through the approved identity and group model.
 - Validate external sharing, link passwords, retention, and administrative access before enabling them for sensitive records.
 
 ## Files

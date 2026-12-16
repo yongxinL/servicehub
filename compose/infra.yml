@@ -54,87 +54,43 @@ services:
         volumes:
             - ${APPS_DATA}/infra/postgresql:/var/lib/postgresql/data
 
-    # infraauthinit — one-shot: Authentik data dir ownership fix. Docs: docs/operations/services/authentik.md
-    infraauthinit:
-        command: >
-            sh -c 'chown -R 1000:1000 /data /templates 2>/dev/null; chmod -R 755 /data /templates 2>/dev/null || true'
-        image: busybox:latest
-        networks:
-            - subnet
-        user: root
-        volumes:
-            - ${APPS_DATA}/infra/authentik/media:/data
-            - ${APPS_DATA}/infra/authentik/templates:/templates
-
-    # infraauth — Authentik server (UI/API). Docs: docs/operations/services/authentik.md
-    # First boot: https://${IDENTITY_DOMAIN}/if/flow/initial-setup/
-    infraauth:
+    # infrapocketid — Pocket ID OIDC identity provider (replaces Authentik). Docs: docs/operations/services/pocketid.md
+    # First boot: https://${IDENTITY_DOMAIN}/admin (passkey enrollment)
+    infrapocketid:
         build:
-            context: ../shared/authentik/
+            context: ../shared/pocketid/
             args:
                 - IMAGE_TAG=${IDENTITY_TAG}
-        command: server
         depends_on:
             routetraefik:
                 condition: service_healthy
-            infraauthwrk:
-                condition: service_started
         environment:
-            # authentick settings
-            - PG_PASS=${IDENTITY_PASSWORD}
-            - AUTHENTIK_SECRET_KEY=${IDENTITY_SECRET}
-            # disable outbound analytics connections
-            - AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
-            - AUTHENTIK_DISABLE_UPDATE_CHECK=true
-            - AUTHENTIK_ERROR_REPORTING__ENABLED=false
-            # authentik email settings
-            - AUTHENTIK_EMAIL__HOST=${EMAIL_HOST}
-            - AUTHENTIK_EMAIL__PORT=${EMAIL_PORT}
-            - AUTHENTIK_EMAIL__USERNAME=${EMAIL_USER}
-            - AUTHENTIK_EMAIL__PASSWORD=${EMAIL_PASS}
-            - AUTHENTIK_EMAIL__USE_TLS=false
-            - AUTHENTIK_EMAIL__USE_SSL=true
-            - AUTHENTIK_EMAIL__FROM=${EMAIL_FROM}
-            # PostgreSQL settings
-            - AUTHENTIK_POSTGRESQL__HOST=${POSTGRES_HOST}
-            - AUTHENTIK_POSTGRESQL__USER=${DB_ADMIN_USER}
-            - AUTHENTIK_POSTGRESQL__PASSWORD=${DB_ADMIN_PASSWORD}
-            - AUTHENTIK_POSTGRESQL__NAME=${IDENTITY_DBNAME}
-            # listen settings
-            - AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS=${TRUSTED_IP}
-            # Expose Prometheus metrics on the internal network for Alloy
-            # scraping. Never routed through Traefik (ADR-010 section 10).
-            - AUTHENTIK_LISTEN__METRICS=0.0.0.0:9300
-        image: infraauth:latest
+            # Pocket ID settings
+            - APP_URL=https://${IDENTITY_DOMAIN}
+            - ENCRYPTION_KEY=${IDENTITY_ENCRYPTION_KEY}
+            - TRUST_PROXY=true
+            # Disable outbound analytics connections
+            - POCKET_ID_DISABLE_TELEMETRY=true
+            # Pocket ID listens on port 1411
+            - PORT=1411
+        image: infrapocketid:latest
         labels:
             # Enable Traefik for this container
             - "traefik.enable=true"
             # Use the 'websecure' (HTTPS) entry point
-            - "traefik.http.routers.infraauth.entrypoints=websecure"
+            - "traefik.http.routers.infrapocketid.entrypoints=websecure"
             # Match incoming requests on a specific hostname
-            - "traefik.http.routers.infraauth.rule=Host(`${IDENTITY_DOMAIN}`)"
+            - "traefik.http.routers.infrapocketid.rule=Host(`${IDENTITY_DOMAIN}`)"
             # Assign the router to a named Traefik service
-            - "traefik.http.routers.infraauth.service=infraauth"
+            - "traefik.http.routers.infrapocketid.service=infrapocketid"
             # Define the internal container port for routing
-            - "traefik.http.services.infraauth.loadbalancer.server.port=9000"
+            - "traefik.http.services.infrapocketid.loadbalancer.server.port=1411"
             # Enable TLS on this router
-            - "traefik.http.routers.infraauth.tls=true"
+            - "traefik.http.routers.infrapocketid.tls=true"
             # Rate limit + security headers (defined in shared/traefik/advanced/middlewares-security.yml)
-            - "traefik.http.routers.infraauth.middlewares=secure-chain@file"
+            - "traefik.http.routers.infrapocketid.middlewares=secure-chain@file"
             # Use Let's Encrypt for certificate management or Self-signed certificate
-            - "traefik.http.routers.infraauth.tls.certresolver=${CERTRESOLVER}"
-            # Static assets bypass rate-limit: a cold Authentik admin page fetches
-            # dozens of chunks within a second and exhausts rate-limit's burst of
-            # 50 (429s, the SPA never finishes loading). secure-headers only;
-            # priority 200 beats the catch-all infraauth router (docs/operations/
-            # TROUBLESHOOTING.md, docs/operations/services/traefik.md#security-middlewares).
-            - "traefik.http.routers.infraauth-static.rule=Host(`${IDENTITY_DOMAIN}`) && PathPrefix(`/static`)"
-            - "traefik.http.routers.infraauth-static.entrypoints=websecure"
-            - "traefik.http.routers.infraauth-static.service=infraauth"
-            - "traefik.http.routers.infraauth-static.priority=200"
-            - "traefik.http.routers.infraauth-static.tls=true"
-            - "traefik.http.routers.infraauth-static.tls.certresolver=${CERTRESOLVER}"
-            - "traefik.http.routers.infraauth-static.middlewares=secure-headers@file"
+            - "traefik.http.routers.infrapocketid.tls.certresolver=${CERTRESOLVER}"
         networks:
             - subnet
         restart: unless-stopped
@@ -143,57 +99,12 @@ services:
             options:
                 max-size: "10m"
                 max-file: "5"
-        shm_size: 512mb
+        healthcheck:
+            test: [ "CMD", "/app/pocket-id", "healthcheck" ]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 10s
         volumes:
-            - ${APPS_DATA}/infra/authentik/media:/data
-            - ${APPS_DATA}/infra/authentik/templates:/templates
-
-    # infraauthwrk — Authentik background worker. Docs: docs/operations/services/authentik.md
-    infraauthwrk:
-        command: worker
-        depends_on:
-            infraauthinit:
-                condition: service_completed_successfully
-            infrapgsql:
-                condition: service_healthy
-        environment:
-            # authentick settings
-            - PG_PASS=${IDENTITY_PASSWORD}
-            - AUTHENTIK_SECRET_KEY=${IDENTITY_SECRET}
-            # disable outbound analytics connections
-            - AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
-            - AUTHENTIK_DISABLE_UPDATE_CHECK=true
-            - AUTHENTIK_ERROR_REPORTING__ENABLED=false
-            # authentik email settings
-            - AUTHENTIK_EMAIL__HOST=${EMAIL_HOST}
-            - AUTHENTIK_EMAIL__PORT=${EMAIL_PORT}
-            - AUTHENTIK_EMAIL__USERNAME=${EMAIL_USER}
-            - AUTHENTIK_EMAIL__PASSWORD=${EMAIL_PASS}
-            - AUTHENTIK_EMAIL__USE_TLS=false
-            - AUTHENTIK_EMAIL__USE_SSL=true
-            - AUTHENTIK_EMAIL__FROM=${EMAIL_FROM}
-            # PostgreSQL settings
-            - AUTHENTIK_POSTGRESQL__HOST=${POSTGRES_HOST}
-            - AUTHENTIK_POSTGRESQL__USER=${DB_ADMIN_USER}
-            - AUTHENTIK_POSTGRESQL__PASSWORD=${DB_ADMIN_PASSWORD}
-            - AUTHENTIK_POSTGRESQL__NAME=${IDENTITY_DBNAME}
-            # listen settings
-            - AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS=${TRUSTED_IP}
-            # Expose Prometheus metrics on the internal network for Alloy
-            # scraping. Never routed through Traefik (ADR-010 section 10).
-            - AUTHENTIK_LISTEN__METRICS=0.0.0.0:9300
-        image: infraauth:latest
-        networks:
-            - subnet
-        restart: unless-stopped
-        logging:
-            driver: json-file
-            options:
-                max-size: "10m"
-                max-file: "5"
-        shm_size: 512mb
-        user: root
-        volumes:
-            - /var/run/docker.sock:/var/run/docker.sock
-            - ${APPS_DATA}/infra/authentik/media:/data
-            - ${APPS_DATA}/infra/authentik/templates:/templates
+            - ${APPS_DATA}/infra/pocketid/data:/app/data
+            - ${APPS_DATA}/infra/pocketid/cache:/app/cache

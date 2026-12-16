@@ -214,8 +214,7 @@ inject_secrets() {
 
     DB_ADMIN_PASSWORD=$(openssl rand -hex 16 | head -c 18)
     GRAFANA_PASS=$(openssl rand -hex 16 | head -c 18)
-    AUTHK_PASS=$(openssl rand -base64 36 | tr -d '\n')
-    AUTHK_SECRET=$(openssl rand -base64 60 | tr -d '\n')
+    POCKET_ID_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')
     NINER_APIKEY="sk-$(openssl rand -hex 24)"
     RUNNER_SECRET=$(openssl rand -hex 20)
     HERMES_WORKSPACE_PASSWD_00=$(openssl rand -base64 24 | tr -d '\n')
@@ -224,11 +223,13 @@ inject_secrets() {
     NINER_INITPASS=$(openssl rand -base64 24 | tr -d '\n')
 
     # Only replace if the current value matches the placeholder (not already set)
+    # Authentik placeholders are DEPRECATED — do not generate new values for them.
+    # Existing .env values are preserved by merge_env; these only fill placeholders
+    # on first setup. Pocket ID uses IDENTITY_ENCRYPTION_KEY.
     sed -i.bak \
         -e "s|<YOUR_STRONG_DB_ADMIN_PASSWORD>|${DB_ADMIN_PASSWORD}|g" \
         -e "s|<YOUR_STRONG_GRAFANA_PASSWORD>|${GRAFANA_PASS}|g" \
-        -e "s|<YOUR_STRONG_AUTHENTIK_PASSWORD>|${AUTHK_PASS}|g" \
-        -e "s|<YOUR_STRONG_AUTHENTIK_SECRETKEY>|${AUTHK_SECRET}|g" \
+        -e "s|<YOUR_STRONG_POCKET_ID_ENCRYPTION_KEY>|${POCKET_ID_ENCRYPTION_KEY}|g" \
         -e "s|<YOUR_9ROUTER_MASTER_API_KEY>|${NINER_APIKEY}|g" \
         -e "s|<YOUR_SOURCECODE_RUNNER_SECRET>|${RUNNER_SECRET}|g" \
         -e "s|<YOUR_HERMES_WORKSPACE_PASSWORD_00>|${HERMES_WORKSPACE_PASSWD_00}|g" \
@@ -357,9 +358,9 @@ validate_env() {
     fi
 
     local required=("TRUSTED_IP" "TRAEFIK_BAAUTH" "DOMAIN_NAME" "TRAEFIK_DOMAIN"
-                    "IDENTITY_DOMAIN" "OBSERVABILITY_DOMAIN" "ROUTE9_DOMAIN"
-                    "WORKSPACE_DOMAIN" "EMAIL_HOST" "TRAEFIK_ACMEMAIL" "TIME_ZONE"
-                    "APPS_DATA")
+                    "IDENTITY_DOMAIN" "IDENTITY_ENCRYPTION_KEY" "OBSERVABILITY_DOMAIN"
+                    "ROUTE9_DOMAIN" "WORKSPACE_DOMAIN" "EMAIL_HOST" "TRAEFIK_ACMEMAIL"
+                    "TIME_ZONE" "APPS_DATA")
     local missing=()
     for var in "${required[@]}"; do
         if ! grep -qE "^${var}=" "$ENV_FILE"; then
@@ -368,6 +369,16 @@ validate_env() {
     done
     if [ ${#missing[@]} -gt 0 ]; then
         echo "Error: missing required variables: ${missing[*]}" >&2
+        return 1
+    fi
+
+    local idkey=$(grep -E '^IDENTITY_ENCRYPTION_KEY=' "$ENV_FILE" | cut -d'=' -f2- | tr -d '"')
+    if [ -z "$idkey" ]; then
+        echo "Error: IDENTITY_ENCRYPTION_KEY is empty" >&2
+        return 1
+    fi
+    if [[ "$idkey" == *"<"* ]]; then
+        echo "Error: IDENTITY_ENCRYPTION_KEY still has a placeholder value" >&2
         return 1
     fi
 
@@ -460,7 +471,6 @@ assemble_provider_directory() {
     #    backups, or temp files.
     local -a middlewares=(
         "middlewares-security.yml"
-        "middlewares-authentik.yml"
     )
     for mw in "${middlewares[@]}"; do
         local src="${advanced_source}/${mw}"
@@ -482,7 +492,7 @@ assemble_provider_directory() {
         local base
         base=$(basename "${entry}")
         case "${base}" in
-            traefik-config-runtime.yml|middlewares-security.yml|middlewares-authentik.yml)
+            traefik-config-runtime.yml|middlewares-security.yml)
                 ;;
             *)
                 rm -rf "${entry}"
@@ -844,7 +854,6 @@ apply_inbound_provider() {
     local advanced_source="${PROJECT_ROOT}/shared/traefik/advanced"
     local middlewares=(
         "middlewares-security.yml"
-        "middlewares-authentik.yml"
     )
     local mw_digests=()
     for mw in "${middlewares[@]}"; do

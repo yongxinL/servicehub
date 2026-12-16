@@ -35,14 +35,17 @@ ServiceHub is a Docker Compose project named `servicehub`. The root file include
 flowchart LR
     Users[Users and administrators] --> Internet
     Internet --> Traefik[routetraefik]
-    Traefik --> Authentik[Authentik]
+    Traefik --> PocketID[Pocket ID]
     Traefik --> Forgejo[Forgejo]
-    Traefik --> Web[Confluence]
+    Traefik --> WordPress[WordPress + Keystone OIDC]
     Traefik --> Cloud[webappocis (oCIS)]
     Traefik --> Grafana[Grafana]
-    Forgejo --> PostgreSQL[(PostgreSQL)]
-    Authentik --> PostgreSQL
-    Authentik -.->|OIDC| Cloud
+    Traefik --> NineRouter[9Router AI Gateway]
+    Traefik --> CodeAgent[devopscodeagent]
+    Forgejo --> MariaDB[(MariaDB)]
+    PocketID --> SQLite[(SQLite)]
+    WordPress --> MariaDB
+    PocketID -.->|OIDC| Cloud
     Cloud --> CloudData[(Local filesystem)]
     Runner[Forgejo Actions runner] --> SSH[Staging or production SSH]
     Runner --> SourceSSH[Backup source SSH]
@@ -74,17 +77,18 @@ This diagram is an architectural summary, not a complete dependency graph. Exact
 |---|---|---|
 | Routing and TLS | `compose/route.yml` | `routetraefik` |
 | Relational data | `compose/infra.yml` | `infrapgsql`, `inframariadb` |
-| Identity | `compose/infra.yml` | `infraauth`, `infraauthwrk`, `infraauthinit` |
-| Developer services | `compose/devops.yml` | `devopsforgejo`, `devopsrunner`, `devopsforgejoinit` |
+| Identity | `compose/infra.yml` | `infrapocketid` |
+| Developer services | `compose/devops.yml` | `devopsforgejo`, `devopsrunner`, `devopsforgejoinit`, `devopscodeagent` |
 | Web applications | `compose/webapp.yml` | `webappwpress`, `webappocis`, `webappocisinit` |
+| AI Gateway (ADR-011) | `compose/aiserv.yml` | `aiserv9router` |
 | Observability (OCI — partially restored by ADR-010) | `compose/obsvce.yml` | `obsvcealloy`, `obsvcevm`, `obsvcevlogs`, `obsvcegrafana`, `obsvcegrafanainit` |
 
 ## Security Boundaries
 
 - **External ingress:** Traefik publishes 80 and 443 and is the designed web boundary.
-- **Docker network:** Included services communicate through `servicehub_subnet`; databases publish no host ports. Container egress is restricted by host firewall rules in the Docker `DOCKER-USER` chain — a per-service policy from [`scripts/egress-policies.conf`](../../scripts/egress-policies.conf) (seeded at setup to `${APPS_DATA}/shared/gateway/egress-policies.conf`, which is the copy actually applied) by [scripts/firewall.sh](../../scripts/firewall.sh) (Confluence is `restricted` to private destinations; WordPress is `internet`), plus a global block of Atlassian CIDRs ([ADR-009 §5](adr/ADR-009-rescope-oci-deployment-and-harden-platform-boundaries.md)) — not by network separation.
-- **Identity boundary:** Grafana uses built-in authentication + Traefik `TRUSTED_IP` allowlist (defence in depth); oCIS uses an Authentik OIDC authorization-code flow (pending Keystone OIDC migration per ADR-012). Authentik itself is application-authenticated. Other Authentik integrations vary and are not all configured in Compose.
-- **Privileged boundary:** Traefik, Authentik's worker, and Alloy have Docker socket access; Alloy is privileged and mounts host filesystem paths.
+- **Docker network:** Included services communicate through `servicehub_subnet`; databases publish no host ports. Container egress is restricted by host firewall rules in the Docker `DOCKER-USER` chain — a per-service policy from [`scripts/egress-policies.conf`](../../scripts/egress-policies.conf) (seeded at setup to `${APPS_DATA}/shared/gateway/egress-policies.conf`, which is the copy actually applied) by [scripts/firewall.sh](../../scripts/firewall.sh) (WordPress is `internet`; Confluence optional rollback is `restricted` to private destinations), plus a global block of Atlassian CIDRs ([ADR-009 §5](adr/ADR-009-rescope-oci-deployment-and-harden-platform-boundaries.md)) — not by network separation.
+- **Identity boundary:** Grafana uses built-in authentication + Traefik `TRUSTED_IP` allowlist (defence in depth); oCIS uses an OIDC authorization-code flow (targeting Pocket ID for Authentik migration, Keystone OIDC long-term per ADR-012). Pocket ID is application-authenticated (passkey). Other integrations vary and are not all configured in Compose.
+- **Privileged boundary:** Traefik and Alloy have Docker socket access; Alloy is privileged and mounts host filesystem paths.
 - **Administrative endpoint boundary:** the Traefik dashboard and mail admin paths accept only trusted IP ranges plus HTTP basic auth; the Traefik dashboard uses basic authentication and an IP allowlist. Grafana login is rate-limited at Traefik; WordPress login and the Keystone OIDC token endpoint carry path-specific rate limits (see [Traefik security middlewares](../operations/services/traefik.md#security-middlewares)).
 
 **Client-IP and admin allowlist separation.** ServiceHub topology is **Internet -> Traefik** with no upstream HTTP proxy/LB. Traefik uses the **direct remote address** as the client IP; no `forwardedHeaders.trustedIPs` is configured and no `X-Forwarded-For` header is honoured. `TRUSTED_IP` gates **only** the Grafana and Traefik-dashboard admin allowlists — it is not a trusted-proxy list. See [SECURITY-REFRESH](../operations/runbooks/SECURITY-REFRESH.md).
@@ -110,10 +114,12 @@ See [deployment architecture](DEPLOYMENT-ARCHITECTURE.md) for details and valida
 The default stack uses host bind mounts rather than named Docker volumes:
 
 - Relational data: `${APPS_DATA}/infra/postgresql` and `${APPS_DATA}/infra/mariadb`
-- Identity: `${APPS_DATA}/infra/authentik/...`
+- Identity: `${APPS_DATA}/infra/pocketid/...` (Pocket ID SQLite; Authentik data at `${APPS_DATA}/infra/authentik/...` preserved for rollback)
 - Repositories and runner state: `${APPS_DATA}/devops/forgejo/data`, `.../runner`, and `.../workspace`
-- Web applications: `${APPS_DATA}/webapp/confluence`
+- Web applications: `${APPS_DATA}/webapp/wordpress`
 - Cloud drive: `${APPS_DATA}/webapp/ocis/config` and `${APPS_DATA}/webapp/ocis/data`
+- AI gateway: `${APPS_DATA}/shared/9router` (9Router SQLite)
+- Code agent home: `${APPS_DATA}/devops/codeagent`
 - Observability: `${APPS_DATA}/obsvce/victoriametrics`, `.../victorialogs`, and `.../grafana`
 - Certificates: `${APPS_DATA}/shared/certs`
 - Egress policy (host firewall state, not a mount): `${APPS_DATA}/shared/gateway/egress-policies.conf`
@@ -129,6 +135,7 @@ Configuration files under `shared/` are mostly read-only mounts. Off-host durabi
 - Local inference is resource intensive and has a longer health-check start period.
 - Several APIs publish host ports without a documented host firewall rule.
 - Optional FastCRW is not included by the root Compose file.
+- Pocket ID (passkey-based) and 9Router (native login) have no built-in break-glass account; operator must configure before relying on them.
 
 ## Open Architecture Concerns
 

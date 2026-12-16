@@ -234,7 +234,6 @@ def validate_redirect_url(url: str) -> Tuple[bool, str]:
 
 TRACKED_MIDDLEWARE_FILES = {
     "middlewares-security.yml",
-    "middlewares-authentik.yml",
     "certificates.yml",
     "metrics.yml",
 }
