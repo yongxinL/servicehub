@@ -10,8 +10,6 @@ location ~* /wp-content/uploads/.*\.php$ {
     deny all;
 }
 
-<<<<<<< HEAD
-=======
 # Block XML-RPC (ADR-012 hardening): no approved integration requires it.
 # WordPress mobile apps, Jetpack, remote publishing, pingbacks all unused.
 # If a future integration needs it, re-enable with owner approval and document why.
@@ -34,7 +32,6 @@ location = /wenisch-tech/keystone-oidc/oauth/token {
     try_files $uri /index.php?$args;
 }
 
->>>>>>> dev/adr-012-wordpress-oidc-mariadb
 # Handle all WordPress PHP files
 location ~ \.php$ {
     try_files $uri =404;

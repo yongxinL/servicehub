@@ -10,11 +10,7 @@ WordPress is the default web application, defined by the `webappwpress` service 
 
 [Confluence](confluence.md) is preserved as an optional, stopped-by-default rollback definition in [`shared/confluence/compose.yml`](../../../shared/confluence/compose.yml). Only one homepage can run at a time — Confluence and WordPress both claim `WORKSPACE_DOMAIN` and the apex domain.
 
-<<<<<<< HEAD
-> **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. Automated provider readiness is complete (discovery, JWKS, RS256, PKCE validated — see [`scripts/keystone-check.sh`](../../../scripts/keystone-check.sh) and the [owner validation runbook](../runbooks/ADR-012-OWNER-VALIDATION.md)); Forgejo and oCIS are not yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired.
-=======
 > **Migration status (ADR-012):** the Keystone OIDC migration is **not** complete. The nginx discovery exception, the pinned Keystone OIDC plugin, and the WordPress hardening baseline are in place, but Forgejo and oCIS are **not** yet Keystone OIDC clients, and Authentik and PostgreSQL are **not** retired. Owner interactive validation is **PENDING** — see [ADR-012 Owner Validation Checklist](../runbooks/ADR-012-OWNER-VALIDATION.md).
->>>>>>> dev/adr-012-wordpress-oidc-mariadb
 
 ## Service details
 
@@ -62,34 +58,16 @@ WordPress does **not** use the MariaDB administrative credentials. The credentia
 
 | Credential | Variables | Used by |
 |---|---|---|
-| MariaDB administration/provisioning | `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | The one-shot `webappwpressdbinit` provisioner and approved administration/backup tooling only |
+| MariaDB administration/provisioning | `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | Approved administration/backup tooling only |
 | WordPress application runtime | `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | `webappwpress` (dedicated, least-privilege) |
 
 The `webappwpress` container receives **only** the dedicated account; `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` are never passed to it. Password values live in the Git-ignored runtime `.env` only.
-
-### One-shot database provisioner
-
-`webappwpressdbinit` (in [`compose/webapp.yml`](../../../compose/webapp.yml), profile `provisioning`) is a short-lived service that creates/updates, idempotently:
-
-- the WordPress database `${WORKSPACE_DBNAME}` (`utf8mb4`);
-- the dedicated user `${WORDPRESS_DB_USER}` (password set from `WORDPRESS_DB_PASSWORD`);
-- database-scoped grants only: `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, CREATE TEMPORARY TABLES, LOCK TABLES` on `${WORKSPACE_DBNAME}.*`.
-
-It never grants global privileges (`ALL ON *.*`, `CREATE USER`, `GRANT OPTION`, `SUPER`, `FILE`, `PROCESS`, `RELOAD`, `SHUTDOWN` are never granted to the WordPress account). Credentials are passed to the MariaDB client through temporary `0600` defaults files removed by a trap — never on the command line, in logs, or in image layers.
-
-Run it **before the first WordPress start** and **after any credential rotation**:
-
-```bash
-docker compose --profile provisioning run --rm webappwpressdbinit
-```
-
-The service exits after provisioning and is removed by `--rm`; it is never part of `docker compose up -d`.
 
 ### Credential rotation
 
 1. Schedule a brief maintenance window (or accept a short mismatch window during low traffic).
 2. Set the new password in the protected runtime `.env` as `WORDPRESS_DB_PASSWORD`.
-3. Run the provisioner: `docker compose --profile provisioning run --rm webappwpressdbinit` (updates the MariaDB account password idempotently).
+3. Update the MariaDB user password manually or via approved administration tooling.
 4. Recreate only WordPress: `docker compose up -d --no-deps webappwpress`.
 5. Validate health (`docker compose ps webappwpress`) and application access.
 6. Roll back by restoring the previous protected value in `.env` and repeating steps 3–4.
@@ -104,7 +82,7 @@ Set in `.env` (see [`env.example`](../../../env.example)):
 |---|---|
 | `WORKSPACE_DOMAIN` | Homepage hostname (default `www.${DOMAIN_NAME}`) |
 | `WORKSPACE_DBNAME` | MariaDB database name |
-| `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | Dedicated WordPress database account (provisioned by `webappwpressdbinit`) |
+| `WORDPRESS_DB_USER` / `WORDPRESS_DB_PASSWORD` | Dedicated WordPress database account |
 | `DB_ADMIN_USER` / `DB_ADMIN_PASSWORD` | MariaDB administration (provisioner/backup only — never passed to `webappwpress`) |
 | `MARIADB_HOST` / `MARIADB_PORT` | MariaDB connection target (`inframariadb:3306`) |
 | `APPS_DATA` | Host path for the data bind mount |
@@ -218,11 +196,7 @@ The image aligns `www-data` with UID/GID `1000` (`WWW_DATA_UID` / `WWW_DATA_GID`
 
 ## Setup (first boot)
 
-1. Provision the WordPress database and dedicated account (with MariaDB healthy):
-
-    ```bash
-    docker compose --profile provisioning run --rm webappwpressdbinit
-    ```
+1. Provision the WordPress database and dedicated account (with MariaDB healthy) using approved administration tooling.
 
 2. Start WordPress (with Traefik and MariaDB healthy):
 

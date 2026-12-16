@@ -629,7 +629,6 @@ ADR-012 is **Accepted** (2026-12-03, scope corrected 2026-12-04).
 | WordPress default web application | **DONE** (`webappwpress` in `compose/webapp.yml`) |
 | Confluence optional/stopped by default | **DONE** (`shared/confluence/compose.yml` rollback fragment) |
 | WordPress on MariaDB with dedicated least-privilege account | **DONE** (`svc_wordpress`) |
-| One-shot database provisioning (`webappwpressdbinit`) | **DONE** |
 | WordPress health check (PHP + MariaDB + WP schema) | **DONE** |
 | WordPress egress policy (`internet`) and hardening baseline | **DONE** |
 | Keystone OIDC 3.1.0 pinned and image-managed | **DONE** |
